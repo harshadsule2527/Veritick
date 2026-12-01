@@ -20,6 +20,8 @@ interface AngelSession {
   clientCode: string;
   clientName: string;
   connectedAt: string;
+  /** IST trading day the session was created on; Angel One sessions end with the day. */
+  day: number;
 }
 
 const state = {
@@ -36,6 +38,7 @@ export const brokerConfig = {
   binanceTestnet: Boolean(config.BINANCE_TESTNET_API_KEY && config.BINANCE_TESTNET_API_SECRET),
   angel: Boolean(config.ANGEL_CLIENT_CODE && config.ANGEL_API_KEY),
   angelPin: Boolean(config.ANGEL_PIN),
+  angelAutoLogin: Boolean(config.ANGEL_CLIENT_CODE && config.ANGEL_API_KEY && config.ANGEL_PIN && config.ANGEL_TOTP_SECRET),
 };
 
 export function getMode(): TradingMode {
@@ -106,17 +109,21 @@ export function binanceCredsFor(mode: TradingMode): BinanceCredentials {
 // ---------- Angel One session ----------
 
 export function getAngelSession() {
+  if (state.angelSession && state.angelSession.day !== istStartOfDay()) {
+    log("angel.session_expired", { clientCode: state.angelSession.clientCode });
+    state.angelSession = null;
+  }
   return state.angelSession;
 }
 
-export function setAngelSession(session: AngelSession | null) {
-  state.angelSession = session;
+export function setAngelSession(session: (Omit<AngelSession, "day"> & { day?: number }) | null) {
+  state.angelSession = session ? { ...session, day: session.day ?? istStartOfDay() } : null;
   log(session ? "angel.connected" : "angel.disconnected", session ? { clientCode: session.clientCode } : {});
 }
 
 export function angelCreds(): AngelOneCredentials {
   if (!brokerConfig.angel) throw new HttpError(400, "Angel One is not configured (ANGEL_CLIENT_CODE / ANGEL_API_KEY).");
-  const s = state.angelSession;
+  const s = getAngelSession();
   if (!s) throw new HttpError(409, "Angel One is not connected. Sign in with your TOTP first.");
   return { clientCode: s.clientCode, apiKey: config.ANGEL_API_KEY!, jwtToken: s.jwtToken };
 }

@@ -7,12 +7,14 @@ import { AngelOneLiveEngine, type AngelOneCredentials, type AngelProductType } f
 import { paperAngel, type AngelOrderRecord } from "./paper";
 import { assertDailyLoss, assertOrderNotional } from "./risk";
 import type { OrderContext } from "./binanceService";
+import { totp } from "./totp";
 import {
   angelCreds,
   assertExpectedMode,
   assertKillSwitchOff,
   brokerConfig,
   getAngelSession,
+  istStartOfDay,
   setAngelSession,
   type TradingMode,
 } from "./tradingState";
@@ -61,18 +63,59 @@ const inr = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigi
 
 // ---------- Session ----------
 
+const autoLogin = {
+  pausedForDay: 0, // set when you disconnect manually, so the server does not sign straight back in
+  lastAttempt: 0,
+  lastError: "",
+  inFlight: null as Promise<unknown> | null,
+};
+
 export function angelSessionInfo() {
   const s = getAngelSession();
-  return s ? { connected: true, clientCode: s.clientCode, clientName: s.clientName, connectedAt: s.connectedAt } : { connected: false };
+  const auto = { autoLogin: brokerConfig.angelAutoLogin, autoLoginError: autoLogin.lastError || undefined };
+  return s
+    ? { connected: true, clientCode: s.clientCode, clientName: s.clientName, connectedAt: s.connectedAt, ...auto }
+    : { connected: false, ...auto };
 }
 
-export async function angelLogin(totp: string, pin?: string) {
+/**
+ * Returns today's session, signing in automatically when ANGEL_PIN and ANGEL_TOTP_SECRET are set.
+ * Failed attempts are retried at most every 2 minutes so a bad secret cannot lock the account.
+ */
+export async function ensureAngelSession() {
+  const existing = getAngelSession();
+  if (existing || !brokerConfig.angelAutoLogin) return existing;
+  if (autoLogin.pausedForDay === istStartOfDay()) return null;
+  if (!autoLogin.inFlight) {
+    if (Date.now() - autoLogin.lastAttempt < 120_000) return null;
+    autoLogin.lastAttempt = Date.now();
+    autoLogin.inFlight = angelLogin()
+      .then(() => {
+        autoLogin.lastError = "";
+        log("angel.auto_login", { ok: true });
+      })
+      .catch((err) => {
+        autoLogin.lastError = (err as Error).message;
+        log("angel.auto_login", { ok: false, error: autoLogin.lastError });
+      })
+      .finally(() => {
+        autoLogin.inFlight = null;
+      });
+  }
+  await autoLogin.inFlight;
+  return getAngelSession();
+}
+
+export async function angelLogin(totpCode?: string, pin?: string) {
   if (!brokerConfig.angel) throw new HttpError(400, "Angel One is not configured. Set ANGEL_CLIENT_CODE and ANGEL_API_KEY on the server.");
   const usePin = config.ANGEL_PIN || pin;
   if (!usePin) throw new HttpError(400, "Angel One PIN is required (or set ANGEL_PIN on the server).");
+  const code = totpCode || (config.ANGEL_TOTP_SECRET ? totp(config.ANGEL_TOTP_SECRET) : "");
+  if (!/^\d{6}$/.test(code)) throw new HttpError(400, "Enter the 6-digit TOTP from your authenticator app.");
   const clientCode = config.ANGEL_CLIENT_CODE!.toUpperCase();
+  autoLogin.pausedForDay = 0;
   const tokens = await wrap(502, "Angel One login failed", () =>
-    AngelOneLiveEngine.login({ clientCode, apiKey: config.ANGEL_API_KEY!, pin: usePin, totp })
+    AngelOneLiveEngine.login({ clientCode, apiKey: config.ANGEL_API_KEY!, pin: usePin, totp: code })
   );
   let clientName = clientCode;
   try {
@@ -85,6 +128,7 @@ export async function angelLogin(totp: string, pin?: string) {
 }
 
 export function angelLogout() {
+  autoLogin.pausedForDay = istStartOfDay();
   setAngelSession(null);
   return { message: "Angel One session cleared." };
 }
@@ -170,7 +214,7 @@ export async function getAngelOverview() {
       orders: paperAngel.orders,
     };
   }
-  if (!getAngelSession()) {
+  if (!(await ensureAngelSession())) {
     return { ...base, source: "broker" as const, needsLogin: true, funds: null, positions: [], orders: liveOrderLog };
   }
   const creds = angelCreds();
@@ -211,6 +255,7 @@ export async function placeAngelOrder(input: AngelOrderInput, ctx: OrderContext)
   }
 
   const instrument = inst!;
+  await ensureAngelSession();
   const creds = angelCreds();
   const refPrice =
     input.orderType === "LIMIT"
@@ -358,6 +403,7 @@ export async function squareOffAllAngel(expectedMode?: TradingMode) {
     const count = paperAngel.squareOffAll();
     return { message: count ? `Squared off ${count} paper positions.` : "No open paper positions." };
   }
+  await ensureAngelSession();
   const creds = angelCreds();
 
   // Pending stop-losses would otherwise fire after the exit and open a new position.

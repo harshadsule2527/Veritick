@@ -1,1 +1,9 @@
 @import "tailwindcss";
+
+/* Horizontally scrollable strips (watchlist, mobile nav) without a visible scrollbar. */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

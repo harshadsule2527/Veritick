@@ -2,8 +2,10 @@ import { GoogleGenAI } from "@google/genai";
 import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import { z } from "zod";
+import { TIMEFRAMES } from "../../data/watchlist";
 import { config } from "../config";
 import { asyncHandler, HttpError } from "../http";
+import { buildMarketContext, type MarketContext } from "../marketContext";
 
 const ai = config.GEMINI_API_KEY ? new GoogleGenAI({ apiKey: config.GEMINI_API_KEY }) : null;
 
@@ -20,18 +22,72 @@ const aiLimiter = rateLimit({
   message: { success: false, message: "Too many AI requests. Wait a minute and try again." },
 });
 
-const ticker = z.string().trim().min(1).max(40).regex(/^[A-Za-z0-9 ./&_-]+$/, "contains unsupported characters");
+const ticker = z.string().trim().min(1).max(40).regex(/^[A-Za-z0-9 ./&_:-]+$/, "contains unsupported characters");
 
 const analysisSchema = z.object({
-  ticker: ticker.default("NIFTY 50"),
-  assetType: z.string().trim().max(40).regex(/^[A-Za-z0-9 &/()_-]*$/).default("NSE F&O"),
-  timeframe: z.enum(["1m", "5m", "15m", "1h", "4h", "1D"]).default("1h"),
+  ticker: ticker.default("NIFTY"),
+  timeframe: z.enum(TIMEFRAMES).default("1h"),
 });
 
 const chatSchema = z.object({
   message: z.string().trim().min(1).max(2000),
-  currentTicker: ticker.default("NIFTY 50"),
+  currentTicker: ticker.default("NIFTY"),
 });
+
+const RULES = `Rules:
+- Base every price level ONLY on the MARKET DATA block. Do not invent prices, news, earnings, fund flows, option-chain data or sentiment readings you were not given.
+- If something is not in the data (fundamentals, news, positioning), say it is not available instead of guessing.
+- This is analysis for the account owner, not a guarantee. Never promise outcomes or win rates.`;
+
+function analysisPrompt(ctx: MarketContext) {
+  return `You are TradeVisor AI, a disciplined trading analyst. Analyse ${ctx.sym.label} on the ${ctx.timeframe} timeframe.
+
+${ctx.text}
+
+${RULES}
+
+Return ONLY a JSON object with this shape:
+{
+  "ticker": "${ctx.sym.label}",
+  "timeframe": "${ctx.timeframe}",
+  "signal": "STRONG BUY" | "BUY" | "NEUTRAL" | "SELL" | "STRONG SELL",
+  "confidenceScore": number (0-100, your subjective confidence),
+  "currentPrice": ${ctx.price},
+  "entryZone": string,
+  "stopLoss": number,
+  "target1": number,
+  "target2": number,
+  "target3": number,
+  "riskRewardRatio": string (e.g. "1:2.0", computed from entry, stopLoss and target2),
+  "recommendedRisk": string (e.g. "0.5% of account"),
+  "summary": string,
+  "technicalAgent": { "trend": string, "keySupport": string, "keyResistance": string, "rsiReading": string, "macdSignal": string, "commentary": string },
+  "fundamentalAgent": { "catalyst": string, "macroRating": string, "commentary": string },
+  "sentimentAgent": { "overallBias": string, "fearGreedIndex": null, "commentary": string },
+  "riskAgent": { "volatilityLevel": "Low" | "Medium" | "High" | "Extreme", "recommendedStopPipsPercent": string, "commentary": string }
+}
+For NEUTRAL, still give the levels you would act on. Levels must be on the correct side of the price for the signal direction.`;
+}
+
+/** Flags levels that are on the wrong side of the price or implausibly far from it. */
+export function checkLevels(data: any, price: number): string[] {
+  const warnings: string[] = [];
+  const bullish = /BUY/.test(String(data.signal));
+  const bearish = /SELL/.test(String(data.signal));
+  for (const k of ["stopLoss", "target1", "target2", "target3"]) {
+    const v = Number(data[k]);
+    if (!Number.isFinite(v) || v <= 0) {
+      warnings.push(`${k} is missing or invalid.`);
+      continue;
+    }
+    if (Math.abs(v - price) / price > 0.3) warnings.push(`${k} (${v}) is more than 30% away from the live price (${price}).`);
+  }
+  const sl = Number(data.stopLoss);
+  const t1 = Number(data.target1);
+  if (bullish && (sl >= price || t1 <= price)) warnings.push("For a BUY, the stop should be below and targets above the live price.");
+  if (bearish && (sl <= price || t1 >= price)) warnings.push("For a SELL, the stop should be above and targets below the live price.");
+  return warnings;
+}
 
 export const aiRouter = Router();
 aiRouter.use(aiLimiter);
@@ -39,83 +95,45 @@ aiRouter.use(aiLimiter);
 aiRouter.post(
   "/ai-analysis",
   asyncHandler(async (req, res) => {
-    const { ticker, assetType, timeframe } = analysisSchema.parse(req.body);
+    const { ticker, timeframe } = analysisSchema.parse(req.body);
     const client = requireAi();
 
-    const isINR = ticker.includes("INR") || ticker.includes(".NS") || ticker.includes("NIFTY") || ticker.includes("BANKNIFTY") || ticker.includes("SENSEX");
-    const currencyUnit = isINR ? "INR (₹)" : "USD ($)";
-
-    const prompt = `You are TradeVisor AI, an elite institutional trading analyst specialized in Indian stock exchanges (NSE/BSE, Nifty 50, Bank Nifty, F&O Options, equities) and Indian crypto markets (INR pairs on CoinDCX, WazirX, Giottus) as well as global assets.
-Perform an exhaustive, multi-agent analysis for ${ticker} (${assetType}) on timeframe ${timeframe}.
-All price numbers must be strictly in ${currencyUnit}.
-
-Provide accurate price metrics, realistic level targets, and detailed reasoning for four specialized AI agents:
-1. Technical Agent (NSE chart structure, option chain open interest, indicators, order blocks, trend ribbons)
-2. Fundamental Agent (FII/DII cash flows, RBI rate expectations, GIFT Nifty sentiment, quarterly earnings, macro context)
-3. Sentiment Agent (Retail vs Institutional positioning in Indian markets, Fear & Greed index, CoinDCX/WazirX liquidity)
-4. Risk Agent (Indian market volatility, max drawdown risk, recommended stop loss %, Risk-Reward ratio)
-
-Return ONLY a valid JSON object strictly matching this schema:
-{
-  "ticker": "${ticker}",
-  "timeframe": "${timeframe}",
-  "signal": "STRONG BUY" | "BUY" | "NEUTRAL" | "SELL" | "STRONG SELL",
-  "confidenceScore": number (60-98),
-  "currentPrice": number,
-  "entryZone": string,
-  "stopLoss": number,
-  "target1": number,
-  "target2": number,
-  "target3": number,
-  "riskRewardRatio": string (e.g., "1:3.2"),
-  "recommendedRisk": string (e.g., "1.5% of account balance"),
-  "winProbability": string (e.g., "87.4%"),
-  "summary": string,
-  "technicalAgent": {
-    "trend": string,
-    "keySupport": string,
-    "keyResistance": string,
-    "rsiReading": string,
-    "macdSignal": string,
-    "commentary": string
-  },
-  "fundamentalAgent": {
-    "catalyst": string,
-    "macroRating": string,
-    "commentary": string
-  },
-  "sentimentAgent": {
-    "overallBias": string,
-    "fearGreedIndex": number (0-100),
-    "commentary": string
-  },
-  "riskAgent": {
-    "volatilityLevel": "Low" | "Medium" | "High" | "Extreme",
-    "recommendedStopPipsPercent": string,
-    "commentary": string
-  }
-}`;
+    let ctx: MarketContext;
+    try {
+      ctx = await buildMarketContext(ticker, timeframe);
+    } catch (err) {
+      const status = err instanceof HttpError ? err.status : 502;
+      throw new HttpError(status, `AI analysis needs live market data, which is unavailable: ${(err as Error).message}`);
+    }
 
     let text: string | undefined;
     try {
       const response = await client.models.generateContent({
         model: config.GEMINI_MODEL,
-        contents: prompt,
-        config: { responseMimeType: "application/json" },
+        contents: analysisPrompt(ctx),
+        config: { responseMimeType: "application/json", temperature: 0.2 },
       });
       text = response.text?.trim();
     } catch (err) {
       throw new HttpError(502, `AI analysis failed: ${(err as Error).message}`);
     }
     if (!text) throw new HttpError(502, "AI analysis returned an empty response.");
-    let data: unknown;
+    let data: any;
     try {
       data = JSON.parse(text);
     } catch {
       throw new HttpError(502, "AI analysis returned malformed JSON.");
     }
-    // Phase 1: the model is not given live prices, so its numbers are not grounded in market data.
-    res.json({ success: true, data, grounded: false });
+    data.ticker = ctx.sym.label;
+    data.timeframe = ctx.timeframe;
+    data.currentPrice = ctx.price; // always the real price, never the model's
+    res.json({
+      success: true,
+      data,
+      grounded: true,
+      market: { label: ctx.sym.label, symbol: ctx.sym.symbol, source: ctx.sym.source, tradable: ctx.sym.tradable, price: ctx.price, currency: ctx.currency, asOf: ctx.asOf },
+      warnings: checkLevels(data, ctx.price),
+    });
   })
 );
 
@@ -124,17 +142,32 @@ aiRouter.post(
   asyncHandler(async (req, res) => {
     const { message, currentTicker } = chatSchema.parse(req.body);
     const client = requireAi();
+
+    let marketBlock: string;
+    let grounded = false;
+    try {
+      const ctx = await buildMarketContext(currentTicker, "1h");
+      marketBlock = ctx.text;
+      grounded = true;
+    } catch (err) {
+      marketBlock = `No live market data is available for ${currentTicker} right now (${(err as Error).message}). Do not state current prices or levels for it.`;
+    }
+
     try {
       const chat = client.chats.create({
         model: config.GEMINI_MODEL,
         config: {
-          systemInstruction: `You are TradeVisor AI Assistant, an expert algorithmic trading advisor specialized in the Indian Financial Markets (NSE, BSE, Nifty 50, Bank Nifty options, Indian equities like Reliance/TCS/HDFC) and Indian Crypto exchanges (CoinDCX, WazirX, INR crypto pairs) as well as global markets.
-Help traders with technical analysis, option chain open interest, strike selection, stop loss placement, risk management in Rupees (₹), and TradingView PineScript setup. The user is currently inspecting ${currentTicker}. Give clear, concise, actionable advice.`,
+          temperature: 0.3,
+          systemInstruction: `You are TradeVisor AI Assistant, a trading advisor for the account owner, covering Indian markets (NSE/BSE, F&O) via Angel One and crypto futures via Binance. Help with technical analysis, position sizing, stop-loss placement, risk management and TradingView PineScript. The user is looking at ${currentTicker}. Be concise and specific.
+
+${marketBlock}
+
+${RULES}`,
         },
       });
       const response = await chat.sendMessage({ message });
       if (!response.text) throw new Error("empty response");
-      res.json({ success: true, reply: response.text });
+      res.json({ success: true, reply: response.text, grounded });
     } catch (err) {
       throw new HttpError(502, `AI chat failed: ${(err as Error).message}`);
     }

@@ -17,7 +17,7 @@ import {
 
 export const binanceSymbol = z
   .string()
-  .transform((s) => s.replace("/", "").replace(/\s+/g, "").toUpperCase())
+  .transform((s) => s.replace("/", "").replace(/\s+/g, "").toUpperCase().replace(/\.P$/, ""))
   .pipe(z.string().regex(/^[A-Z0-9]{5,20}$/, "is not a valid Binance symbol"));
 
 const optionalPrice = z.preprocess((v) => (v === "" || v === 0 || v === "0" ? undefined : v), z.coerce.number().positive().optional());

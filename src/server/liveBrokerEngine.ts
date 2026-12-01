@@ -164,6 +164,22 @@ export class BinanceLiveEngine {
     await this.signedRequest(creds, "DELETE", "/fapi/v1/algoOpenOrders", { symbol });
   }
 
+  /** Public candles (open time, OHLCV). The last candle is still forming. */
+  static async getKlines(network: BinanceNetwork, symbol: string, interval: string, limit: number) {
+    const { ok, status, data } = await fetchJson(
+      `${this.baseUrl(network)}/fapi/v1/klines?symbol=${encodeURIComponent(symbol)}&interval=${interval}&limit=${limit}`
+    );
+    if (!ok || !Array.isArray(data)) throw new Error(`Binance candles for ${symbol} failed: ${data?.msg || `HTTP ${status}`}`);
+    return data.map((k: any[]) => ({ t: Number(k[0]), o: parseFloat(k[1]), h: parseFloat(k[2]), l: parseFloat(k[3]), c: parseFloat(k[4]), v: parseFloat(k[5]) }));
+  }
+
+  /** Public 24h ticker. */
+  static async get24h(network: BinanceNetwork, symbol: string) {
+    const { ok, status, data } = await fetchJson(`${this.baseUrl(network)}/fapi/v1/ticker/24hr?symbol=${encodeURIComponent(symbol)}`);
+    if (!ok) throw new Error(`Binance ticker for ${symbol} failed: ${data?.msg || `HTTP ${status}`}`);
+    return { last: parseFloat(data.lastPrice), change: parseFloat(data.priceChange), changePercent: parseFloat(data.priceChangePercent), high: parseFloat(data.highPrice), low: parseFloat(data.lowPrice) };
+  }
+
   /** Public mark price; no key needed. */
   static async getMarkPrice(network: BinanceNetwork, symbol: string): Promise<number> {
     const { ok, status, data } = await fetchJson(
@@ -467,6 +483,37 @@ export class AngelOneLiveEngine {
     if (!d?.orderid) throw new Error("Angel One accepted the request but returned no order ID.");
     // Placed is not filled: the exchange may still reject it. Check the order status for the outcome.
     return { orderId: String(d.orderid), uniqueOrderId: d.uniqueorderid ? String(d.uniqueorderid) : "", status: "PLACED" };
+  }
+
+  /** Historical candles. Dates are "yyyy-MM-dd HH:mm" in IST. */
+  static async getCandles(creds: AngelOneCredentials, params: { exchange: string; token: string; interval: string; from: string; to: string }) {
+    const d = await this.request("/rest/secure/angelbroking/historical/v1/getCandleData", creds.apiKey, creds.jwtToken, {
+      exchange: params.exchange,
+      symboltoken: params.token,
+      interval: params.interval,
+      fromdate: params.from,
+      todate: params.to,
+    });
+    const rows: any[] = Array.isArray(d) ? d : [];
+    return rows.map((r) => ({ t: new Date(r[0]).getTime(), o: Number(r[1]), h: Number(r[2]), l: Number(r[3]), c: Number(r[4]), v: Number(r[5]) }));
+  }
+
+  /** Live quotes for up to 50 tokens per exchange. */
+  static async getQuotes(creds: AngelOneCredentials, exchangeTokens: Record<string, string[]>) {
+    const d = await this.request("/rest/secure/angelbroking/market/v1/quote/", creds.apiKey, creds.jwtToken, {
+      mode: "FULL",
+      exchangeTokens,
+    });
+    const rows: any[] = Array.isArray(d?.fetched) ? d.fetched : [];
+    return rows.map((q) => ({
+      exchange: String(q.exchange),
+      token: String(q.symbolToken),
+      last: Number(q.ltp),
+      change: Number(q.netChange ?? 0),
+      changePercent: Number(q.percentChange ?? 0),
+      high: Number(q.high ?? 0),
+      low: Number(q.low ?? 0),
+    }));
   }
 
   /** Status of a single order by its unique order ID. */

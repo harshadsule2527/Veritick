@@ -4,9 +4,11 @@ import path from "path";
 import { config } from "./src/server/config";
 import { authRouter, requireAuth, requireClientHeader } from "./src/server/auth";
 import { errorHandler, HttpError, log } from "./src/server/http";
+import { ensureAngelSession } from "./src/server/angelService";
 import { ensureInstruments } from "./src/server/instruments";
 import { aiRouter } from "./src/server/routes/ai";
 import { brokersRouter } from "./src/server/routes/brokers";
+import { marketRouter } from "./src/server/routes/market";
 import { tradingRouter } from "./src/server/routes/trading";
 import { webhooksRouter } from "./src/server/routes/webhooks";
 
@@ -48,6 +50,7 @@ app.use("/api/auth", authRouter);
 app.use("/api", requireAuth);
 app.use("/api", tradingRouter);
 app.use("/api", brokersRouter);
+app.use("/api", marketRouter);
 app.use("/api", aiRouter);
 app.use("/api", (_req, _res, next) => next(new HttpError(404, "Not found.")));
 app.use("/api", errorHandler);
@@ -73,6 +76,10 @@ async function startServer() {
     });
     // Warm the Angel One instrument list in the background (~40 MB, cached on disk per day).
     ensureInstruments().catch((err) => log("instruments.load_failed", { error: (err as Error).message }));
+    // With ANGEL_TOTP_SECRET set, sign in to Angel One now and again whenever the trading day rolls over.
+    const keepAngelSession = () => ensureAngelSession().catch(() => undefined);
+    keepAngelSession();
+    setInterval(keepAngelSession, 5 * 60_000).unref();
   });
 }
 

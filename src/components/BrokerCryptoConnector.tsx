@@ -97,7 +97,7 @@ interface AngelOverview {
   mode: TradingMode;
   configured: boolean;
   pinConfigured: boolean;
-  session: { connected: boolean; clientCode?: string; clientName?: string; connectedAt?: string };
+  session: { connected: boolean; clientCode?: string; clientName?: string; connectedAt?: string; autoLogin?: boolean; autoLoginError?: string };
   source: "paper" | "broker";
   note?: string;
   needsLogin?: boolean;
@@ -359,9 +359,11 @@ export const BrokerCryptoConnector: React.FC<BrokerCryptoConnectorProps> = ({
       setBinTakeProfit(initialTarget || 0);
     } else {
       setSelectedExchange("angelone");
-      const isNse = initialSymbol.toUpperCase().endsWith(".NS");
-      setAngelSymbol(isNse ? initialSymbol.toUpperCase().replace(/\.NS$/, "-EQ") : initialSymbol.toUpperCase());
-      setAngelExchange(isNse ? "NSE" : "NFO");
+      const sym = initialSymbol.toUpperCase().replace(/\.NS$/, "-EQ");
+      setAngelSymbol(sym);
+      setAngelInstrument(null);
+      setAngelExchange(sym.endsWith("-EQ") ? "NSE" : "NFO");
+      setAngelStopLoss(initialStopLoss || 0);
       setAngelSide(initialType);
       setAngelPrice(initialEntry || 0);
     }
@@ -459,7 +461,7 @@ export const BrokerCryptoConnector: React.FC<BrokerCryptoConnectorProps> = ({
     e.preventDefault();
     run("angel-login", async () => {
       const res = await api<{ message: string }>("/api/angelone/login", {
-        body: { totp: angelTotp, pin: angel?.pinConfigured ? undefined : angelPin },
+        body: { totp: angelTotp || undefined, pin: angel?.pinConfigured ? undefined : angelPin },
       });
       setAngelLoginOpen(false);
       setAngelTotp("");
@@ -953,7 +955,7 @@ export const BrokerCryptoConnector: React.FC<BrokerCryptoConnectorProps> = ({
                   title={angel?.configured ? undefined : "Set ANGEL_CLIENT_CODE and ANGEL_API_KEY on the server"}
                   className="bg-emerald-500 hover:bg-emerald-400 text-gray-950 font-bold px-4 py-2.5 rounded-xl text-xs flex items-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 >
-                  <Key className="w-4 h-4" /> Connect with TOTP
+                  <Key className="w-4 h-4" /> {angel?.session.autoLogin ? "Connect" : "Connect with TOTP"}
                 </button>
               )}
             </div>
@@ -1274,7 +1276,14 @@ export const BrokerCryptoConnector: React.FC<BrokerCryptoConnectorProps> = ({
                 <XCircle className="w-5 h-5" />
               </button>
             </div>
-            <p className="text-xs text-gray-400">Client code and API key come from the server. Enter today's authenticator code.</p>
+            <p className="text-xs text-gray-400">
+              {angel?.session.autoLogin
+                ? "Auto-login is configured on the server: leave the code empty to sign in with the stored TOTP secret."
+                : "Client code and API key come from the server. Enter today's authenticator code."}
+            </p>
+            {angel?.session.autoLoginError && (
+              <p className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-lg p-2">Last auto-login failed: {angel.session.autoLoginError}</p>
+            )}
             {!angel?.pinConfigured && (
               <div className="text-xs">
                 <label className="text-gray-400 block mb-1">Angel One PIN</label>
@@ -1289,11 +1298,11 @@ export const BrokerCryptoConnector: React.FC<BrokerCryptoConnectorProps> = ({
               </div>
             )}
             <div className="text-xs">
-              <label className="text-gray-400 block mb-1">TOTP (6 digits)</label>
+              <label className="text-gray-400 block mb-1">TOTP (6 digits){angel?.session.autoLogin ? " — optional" : ""}</label>
               <input
                 inputMode="numeric"
                 autoComplete="one-time-code"
-                required
+                required={!angel?.session.autoLogin}
                 pattern="\d{6}"
                 maxLength={6}
                 value={angelTotp}

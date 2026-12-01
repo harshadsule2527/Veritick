@@ -75,7 +75,7 @@ brokersRouter.post(
   "/angelone/login",
   asyncHandler(async (req, res) => {
     const { totp, pin } = z
-      .object({ totp: z.string().regex(/^\d{6}$/, "must be the 6-digit code"), pin: z.string().min(4).max(12).optional() })
+      .object({ totp: z.string().regex(/^\d{6}$/, "must be the 6-digit code").optional(), pin: z.string().min(4).max(12).optional() })
       .parse(req.body);
     res.json({ success: true, ...(await angelLogin(totp, pin)) });
   })

@@ -1,79 +1,64 @@
+// TradeVisor Trend v1 for TradingView. Same rules as src/server/strategy.ts (scanner and backtester).
+export const PINE_FILENAME = "TradeVisor_Trend_v1.pine";
+
 export const TRADEVISOR_PINESCRIPT_V5 = `//@version=5
-indicator("TradeVisor AI - Algorithmic Signals Engine v4.2 [Free Edition]", overlay=true, max_labels_count=500, max_lines_count=500)
+strategy("TradeVisor Trend v1", overlay=true, initial_capital=100000, commission_type=strategy.commission.percent, commission_value=0.05, pyramiding=0)
 
-// ============================================================================
-// TradeVisor AI Indicator Inputs & Settings
-// ============================================================================
-group_ai      = "TradeVisor AI Signal Engine"
-ai_sens       = input.float(2.0, "AI Sensitivity Factor", minval=0.5, maxval=5.0, step=0.1, group=group_ai)
-show_signals  = input.bool(true, "Show BUY/SELL Signal Alerts", group=group_ai)
-show_tp_sl    = input.bool(true, "Show Target Levels (TP1, TP2, SL)", group=group_ai)
+// Same rules as the TradeVisor scanner and backtester:
+//   BUY  when EMA(20) crosses above EMA(50) and RSI(14) is between 50 and 70
+//   SELL when EMA(20) crosses below EMA(50) and RSI(14) is between 30 and 50
+//   Stop 1.5 x ATR(14) from entry, take profit at 2R, reverse on an opposite signal.
 
-group_ribbon  = "AI Trend Ribbon Filters"
-show_ribbon   = input.bool(true, "Enable Trend Ribbon Fill", group=group_ribbon)
-fast_len      = input.int(12, "Fast EMA Length", minval=1, group=group_ribbon)
-slow_len      = input.int(26, "Slow EMA Length", minval=1, group=group_ribbon)
+fastLen = input.int(20, "Fast EMA", minval=1)
+slowLen = input.int(50, "Slow EMA", minval=1)
+rsiLen  = input.int(14, "RSI length", minval=1)
+atrLen  = input.int(14, "ATR length", minval=1)
+stopAtr = input.float(1.5, "Stop (x ATR)", minval=0.1, step=0.1)
+exitR   = input.float(2.0, "Take profit (R multiple)", minval=0.5, step=0.5)
+riskPct = input.float(1.0, "Risk per trade (% of equity)", minval=0.1, maxval=10, step=0.1)
 
-group_smc     = "Smart Money Concepts & Order Blocks"
-show_ob       = input.bool(true, "Highlight Institutional Order Blocks", group=group_smc)
-ob_len        = input.int(10, "Order Block Lookback Period", minval=5, group=group_smc)
+grpHook   = "TradeVisor webhook alerts"
+hookQty   = input.float(0.001, "Order quantity sent in alerts", minval=0, group=grpHook)
+hookSym   = input.string("", "Broker symbol (blank = chart ticker)", group=grpHook)
+hookToken = input.string("YOUR_WEBHOOK_SECRET", "Webhook secret", group=grpHook)
 
-group_rsi     = "RSI Divergence & Volatility"
-rsi_len       = input.int(14, "RSI Length", group=group_rsi)
-rsi_ob        = input.int(70, "Overbought Threshold", group=group_rsi)
-rsi_os        = input.int(30, "Oversold Threshold", group=group_rsi)
+emaFast = ta.ema(close, fastLen)
+emaSlow = ta.ema(close, slowLen)
+rsiVal  = ta.rsi(close, rsiLen)
+atrVal  = ta.atr(atrLen)
 
-// ============================================================================
-// Core Indicators & Calculations
-// ============================================================================
-fast_ema = ta.ema(close, fast_len)
-slow_ema = ta.ema(close, slow_len)
-rsi_val  = ta.rsi(close, rsi_len)
-atr_val  = ta.atr(14)
+longSignal  = ta.crossover(emaFast, emaSlow) and rsiVal >= 50 and rsiVal <= 70
+shortSignal = ta.crossunder(emaFast, emaSlow) and rsiVal >= 30 and rsiVal <= 50
 
-// SuperTrend ATR Volatility Filter
-[st_line, st_dir] = ta.supertrend(ai_sens, 10)
+riskUnitNow = stopAtr * atrVal
+qty = math.min(strategy.equity * riskPct / 100 / riskUnitNow, strategy.equity / close)
 
-// Trend Ribbon Colors
-ribbon_color = fast_ema > slow_ema ? color.new(color.emerald, 75) : color.new(color.crimson, 75)
-fill(plot(fast_ema, "Fast EMA", color=color.emerald), plot(slow_ema, "Slow EMA", color=color.crimson), color=show_ribbon ? ribbon_color : na)
+var float riskUnit = na
+if longSignal
+    riskUnit := riskUnitNow
+    strategy.entry("Long", strategy.long, qty=qty)
+if shortSignal
+    riskUnit := riskUnitNow
+    strategy.entry("Short", strategy.short, qty=qty)
 
-// ============================================================================
-// TradeVisor AI Signal Trigger Logic
-// ============================================================================
-buy_condition  = ta.crossover(close, st_line) and fast_ema > slow_ema and rsi_val > 42
-sell_condition = ta.crossunder(close, st_line) and fast_ema < slow_ema and rsi_val < 58
+if strategy.position_size > 0
+    strategy.exit("Long exit", from_entry="Long", stop=strategy.position_avg_price - riskUnit, limit=strategy.position_avg_price + exitR * riskUnit)
+if strategy.position_size < 0
+    strategy.exit("Short exit", from_entry="Short", stop=strategy.position_avg_price + riskUnit, limit=strategy.position_avg_price - exitR * riskUnit)
 
-// Avoid duplicate signals
-var int last_signal = 0 // 1 for Buy, -1 for Sell
-valid_buy  = buy_condition and last_signal != 1
-valid_sell = sell_condition and last_signal != -1
+plot(emaFast, "EMA fast", color=color.new(color.green, 0), linewidth=2)
+plot(emaSlow, "EMA slow", color=color.new(color.blue, 0), linewidth=2)
+plotshape(longSignal, "BUY", shape.labelup, location.belowbar, color.new(color.green, 0), text="BUY", textcolor=color.white, size=size.small)
+plotshape(shortSignal, "SELL", shape.labeldown, location.abovebar, color.new(color.red, 0), text="SELL", textcolor=color.white, size=size.small)
 
-if valid_buy
-    last_signal := 1
+// Alert payloads match TradeVisor's /api/webhooks/binance format. Create one alert on this
+// strategy with "alert() function calls only" and your server's webhook URL.
+sym = hookSym == "" ? syminfo.ticker : hookSym
+payload(action, stopPrice) =>
+    '{"secret":"' + hookToken + '","ticker":"' + sym + '","action":"' + action + '","quantity":' + str.tostring(hookQty) + ',"stopLoss":' + str.tostring(stopPrice, format.mintick) + '}'
 
-if valid_sell
-    last_signal := -1
-
-// ============================================================================
-// Visual Signal Plotting & Target Lines
-// ============================================================================
-plotshape(valid_buy and show_signals, title="TradeVisor AI BUY Signal", style=shape.labelup, location=location.belowbar, color=color.emerald, text="BUY\\nAI 92%", textcolor=color.white, size=size.normal)
-plotshape(valid_sell and show_signals, title="TradeVisor AI SELL Signal", style=shape.labeldown, location=location.abovebar, color=color.crimson, text="SELL\\nAI 89%", textcolor=color.white, size=size.normal)
-
-// Dynamic Stop Loss & Take Profit Target Calculations
-var float buy_entry = na
-var float buy_sl    = na
-var float buy_tp1   = na
-var float buy_tp2   = na
-
-if valid_buy
-    buy_entry := close
-    buy_sl    := low - (atr_val * 1.5)
-    buy_tp1   := close + (atr_val * 2.0)
-    buy_tp2   := close + (atr_val * 4.0)
-
-// Alert Conditions for Discord / Webhooks / Mobile Notifications
-alertcondition(valid_buy, title="TradeVisor AI BUY Signal", message="TradeVisor AI Signal: BUY {{ticker}} at {{close}} | SL: {{plot_0}}")
-alertcondition(valid_sell, title="TradeVisor AI SELL Signal", message="TradeVisor AI Signal: SELL {{ticker}} at {{close}}")
+if longSignal
+    alert(payload("BUY", close - riskUnitNow), alert.freq_once_per_bar_close)
+if shortSignal
+    alert(payload("SELL", close + riskUnitNow), alert.freq_once_per_bar_close)
 `;

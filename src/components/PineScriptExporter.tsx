@@ -1,6 +1,6 @@
 import React, { useState } from "react";
-import { TRADEVISOR_PINESCRIPT_V5 } from "../data/pineScriptCode";
-import { Code, Copy, Check, Download, ExternalLink, Sparkles, BookOpen } from "lucide-react";
+import { PINE_FILENAME, TRADEVISOR_PINESCRIPT_V5 } from "../data/pineScriptCode";
+import { Code, Copy, Check, Download } from "lucide-react";
 
 export const PineScriptExporter: React.FC = () => {
   const [copied, setCopied] = useState(false);
@@ -16,7 +16,8 @@ export const PineScriptExporter: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "TradeVisor_AI_v4.2.pine";
+    a.download = PINE_FILENAME;
+    URL.revokeObjectURL(url);
     a.click();
   };
 
@@ -26,17 +27,13 @@ export const PineScriptExporter: React.FC = () => {
       <div className="bg-[#0e131f] border border-gray-800 p-6 rounded-2xl shadow-2xl relative overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2 mb-1.5">
-              <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold px-2.5 py-0.5 rounded-full uppercase tracking-wider flex items-center gap-1">
-                <Sparkles className="w-3 h-3 text-amber-300 fill-amber-300" />
-                100% FREE TRADINGVIEW INDICATOR ACCESS
-              </span>
-            </div>
             <h2 className="text-2xl font-black text-white tracking-tight">
-              TradeVisor AI PineScript v5 Indicator Exporter
+              TradeVisor Trend v1 for TradingView
             </h2>
             <p className="text-xs text-gray-300 mt-1 leading-relaxed max-w-2xl">
-              Copy or download this PineScript v5 indicator code directly into your TradingView workspace (works on free TradingView accounts). Plugs BUY/SELL markers, TP/SL targets, and AI Trend Ribbons onto any chart!
+              A Pine Script v5 strategy with the same rules as the scanner and backtester, so TradingView's Strategy Tester can
+              cross-check results. Its alerts send JSON in the format of TradeVisor's webhook, including a stop-loss. Results can differ
+              slightly from the backtester: TradingView seeds the EMAs differently and only arms the stop from the bar after entry.
             </p>
           </div>
 
@@ -69,7 +66,7 @@ export const PineScriptExporter: React.FC = () => {
           <div>
             <h4 className="font-bold text-white">Open TradingView</h4>
             <p className="text-gray-400 mt-0.5 text-[11px]">
-              Navigate to any TradingView chart (e.g. NIFTY50, RELIANCE, or BTCINR) on web or app.
+              Open a chart such as BINANCE:BTCUSDT.P or NSE:RELIANCE.
             </p>
           </div>
         </div>
@@ -93,7 +90,8 @@ export const PineScriptExporter: React.FC = () => {
           <div>
             <h4 className="font-bold text-white">Paste Code & "Add to Chart"</h4>
             <p className="text-gray-400 mt-0.5 text-[11px]">
-              Paste the code below, replace default text, and click <strong>"Add to Chart"</strong>.
+              Paste the code, click <strong>"Add to chart"</strong>, then set the webhook secret and quantity in the settings before creating
+              an alert.
             </p>
           </div>
         </div>
@@ -104,10 +102,7 @@ export const PineScriptExporter: React.FC = () => {
         <div className="bg-[#0f131e] px-4 py-2.5 border-b border-gray-800 flex items-center justify-between text-xs font-mono text-gray-400">
           <span className="flex items-center gap-2 font-bold text-gray-200">
             <Code className="w-4 h-4 text-emerald-400" />
-            TradeVisor_AI_v4.2.pine (PineScript v5)
-          </span>
-          <span className="text-[11px] text-emerald-400 font-semibold bg-emerald-950/60 border border-emerald-500/40 px-2 py-0.5 rounded">
-            Verified TradingView Ready
+            {PINE_FILENAME} (Pine Script v5)
           </span>
         </div>
 

@@ -50,10 +50,20 @@ so sign-in will not work over plain HTTP.
 - **Kill switch** on the Broker Hub: blocks all new orders. Closing and square-off stay allowed.
 - **Webhooks** (`/api/webhooks/binance`, `/api/webhooks/angelone`) are off by default and need `WEBHOOK_SECRET`.
 
+## Market data, signals and AI
+
+- **Charts and quotes** use real candles: Binance futures (public, always available) and Angel One for NSE/BSE
+  (needs today's Angel One session). Indicators: EMA 20/50, Bollinger, RSI 14, MACD, Heikin-Ashi.
+- **TradeVisor Trend v1** is the single rule-based strategy behind the scanner, the backtester and the PineScript:
+  EMA20/EMA50 cross with an RSI filter, 1.5× ATR stop, targets at 1R/2R/3R. Code: `src/server/strategy.ts`.
+- **Backtester** runs it on up to 1,500 real candles with fees, next-open entries, and stop-first when a candle hits both levels.
+- **AI analysis** refuses to run without live data. Gemini gets the candles and indicators, the shown price is always the real one,
+  and levels on the wrong side or >30% away are flagged. Set `GEMINI_MODEL` to a model your key can use.
+- **Angel One auto-login**: set `ANGEL_PIN` and `ANGEL_TOTP_SECRET` and the server signs in each trading day by itself.
+
 ## Known gaps
 
 - Binance: One-way position mode only (Hedge Mode is refused). Stop-loss/take-profit need a MARKET entry.
 - Angel One: the stop-loss is skipped (with a warning) if the entry is not confirmed filled within 8 seconds.
-  The session must be renewed daily with a TOTP.
-- Charts, signals, backtester and calendar use demo data. AI analysis is not given live prices.
+  No 4-hour candles (Angel One's API has none). NSE holidays are not checked in the market-status badge.
 - Kill switch, order log and Angel One session are in memory and reset on restart.

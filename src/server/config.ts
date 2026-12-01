@@ -46,6 +46,9 @@ const schema = z
     ANGEL_CLIENT_CODE: optionalString,
     ANGEL_API_KEY: optionalString,
     ANGEL_PIN: optionalString,
+    // Optional: the base32 secret behind your Angel One authenticator. With ANGEL_PIN set, the server
+    // signs in by itself each trading day. Anyone with these two values and your API key can trade.
+    ANGEL_TOTP_SECRET: optionalString,
 
     // Risk limits (enforced server-side on every new order, in every mode)
     MAX_ORDER_NOTIONAL_USDT: positiveNumber(1000),
