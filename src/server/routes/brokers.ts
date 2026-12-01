@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
-import { angelLogin, angelLogout, angelOrderSchema, getAngelOverview, placeAngelOrder, squareOffAllAngel } from "../angelService";
-import { binanceOrderSchema, closeAllBinance, closeBinancePosition, getBinanceOverview, placeBinanceOrder } from "../binanceService";
+import { angelLogin, angelLogout, angelOrderSchema, getAngelOverview, placeAngelOrder, searchAngelInstruments, squareOffAllAngel } from "../angelService";
+import { binanceOrderSchema, binanceSymbol, closeAllBinance, closeBinancePosition, getBinanceOverview, getBinanceSymbolInfo, placeBinanceOrder } from "../binanceService";
 import { asyncHandler } from "../http";
 
 const modeField = z.enum(["SIMULATION", "TESTNET", "LIVE"]).optional();
@@ -16,6 +16,14 @@ brokersRouter.get(
   "/binance/overview",
   asyncHandler(async (_req, res) => {
     res.json({ success: true, ...(await getBinanceOverview()) });
+  })
+);
+
+brokersRouter.get(
+  "/binance/symbol/:symbol",
+  asyncHandler(async (req, res) => {
+    const symbol = binanceSymbol.parse(req.params.symbol);
+    res.json({ success: true, ...(await getBinanceSymbolInfo(symbol)) });
   })
 );
 
@@ -50,6 +58,16 @@ brokersRouter.get(
   "/angelone/overview",
   asyncHandler(async (_req, res) => {
     res.json({ success: true, ...(await getAngelOverview()) });
+  })
+);
+
+brokersRouter.get(
+  "/angelone/instruments",
+  asyncHandler(async (req, res) => {
+    const { q, exchange } = z
+      .object({ q: z.string().trim().min(2).max(40), exchange: z.enum(["NSE", "BSE", "NFO", "BFO", "MCX", "CDS"]).optional() })
+      .parse(req.query);
+    res.json({ success: true, ...(await searchAngelInstruments(q, exchange)) });
   })
 );
 

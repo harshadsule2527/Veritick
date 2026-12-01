@@ -11,6 +11,7 @@ cp .env.example .env
 npm run hash-password            # paste the output into .env as APP_PASSWORD_HASH
 # set SESSION_SECRET in .env (32+ random characters)
 npm run dev                      # http://localhost:3000
+npm test                         # order-flow tests against mocked brokers
 ```
 
 ## Production build
@@ -39,13 +40,20 @@ so sign-in will not work over plain HTTP.
 
 - **Risk limits** (`MAX_*` in `.env`): per-order value, leverage, and daily loss (realized + unrealized, from 00:00 IST).
   If today's loss cannot be checked, the order is blocked.
+- **Stop-losses** (`REQUIRE_STOP_LOSS=true` by default): every order sent to a real broker needs one.
+  - Binance: after a MARKET entry fills, a close-position STOP_MARKET (and optional TAKE_PROFIT_MARKET) is placed via
+    Binance's algo-order endpoint. If Binance rejects the stop-loss, the position is closed at market immediately.
+  - Angel One: once the entry is confirmed filled, a STOPLOSS_LIMIT exit is placed (limit `ANGEL_SL_LIMIT_BUFFER_PCT`
+    beyond the trigger). If it is rejected, the position is exited at market. No take-profit, because Angel One has no OCO.
+- **Exchange rules**: Binance step size, tick size and minimum order value, and Angel One lot size and tick size, are checked
+  before anything is sent. The Angel One instrument list downloads once a day into `INSTRUMENT_CACHE_DIR`.
 - **Kill switch** on the Broker Hub: blocks all new orders. Closing and square-off stay allowed.
 - **Webhooks** (`/api/webhooks/binance`, `/api/webhooks/angelone`) are off by default and need `WEBHOOK_SECRET`.
 
-## Known gaps (Phase 2+)
+## Known gaps
 
-- Angel One live orders need the instrument token typed in; automatic lookup is not built yet.
-- Stop-loss / take-profit are not placed on the broker.
-- Binance quantities are not rounded to exchange step sizes (Binance rejects bad precision).
+- Binance: One-way position mode only (Hedge Mode is refused). Stop-loss/take-profit need a MARKET entry.
+- Angel One: the stop-loss is skipped (with a warning) if the entry is not confirmed filled within 8 seconds.
+  The session must be renewed daily with a TOTP.
 - Charts, signals, backtester and calendar use demo data. AI analysis is not given live prices.
 - Kill switch, order log and Angel One session are in memory and reset on restart.

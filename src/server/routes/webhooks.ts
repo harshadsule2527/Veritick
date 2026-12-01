@@ -50,6 +50,8 @@ const binanceWebhook = z.object({
   type: z.enum(["MARKET", "LIMIT"]).default("MARKET"),
   price: z.coerce.number().nonnegative().optional(),
   leverage: z.coerce.number().int().min(1).max(125).default(1),
+  stopLoss: z.coerce.number().positive().optional(),
+  takeProfit: z.coerce.number().positive().optional(),
 });
 
 const angelWebhook = z.object({
@@ -61,6 +63,7 @@ const angelWebhook = z.object({
   productType: z.string().default("INTRADAY"),
   orderType: z.string().default("MARKET"),
   price: z.coerce.number().nonnegative().optional(),
+  stopLoss: z.coerce.number().positive().optional(),
 });
 
 export const webhooksRouter = Router();
@@ -70,7 +73,7 @@ const binanceHandler = asyncHandler(async (req, res) => {
   const w = binanceWebhook.parse(req.body);
   log("webhook.binance", { ticker: w.ticker, action: w.action, quantity: w.quantity });
   const result = await placeBinanceOrder(
-    { symbol: w.ticker, side: w.action, type: w.type, quantity: w.quantity, price: w.price, leverage: w.leverage },
+    { symbol: w.ticker, side: w.action, type: w.type, quantity: w.quantity, price: w.price, leverage: w.leverage, stopLoss: w.stopLoss, takeProfit: w.takeProfit },
     { source: "webhook" }
   );
   res.json({ success: true, ...result });
@@ -88,6 +91,7 @@ const angelHandler = asyncHandler(async (req, res) => {
     orderType: w.orderType.toUpperCase(),
     qty: w.qty,
     price: w.price,
+    stopLoss: w.stopLoss,
   });
   res.json({ success: true, ...(await placeAngelOrder(input, { source: "webhook" })) });
 });

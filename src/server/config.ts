@@ -53,6 +53,12 @@ const schema = z
     MAX_LEVERAGE: positiveNumber(5),
     MAX_DAILY_LOSS_USDT: positiveNumber(100),
     MAX_DAILY_LOSS_INR: positiveNumber(10000),
+    // New orders that reach a broker (Binance testnet/live, Angel One live) must carry a stop-loss.
+    REQUIRE_STOP_LOSS: bool(true),
+    // Angel One stop-losses are STOPLOSS_LIMIT orders; the limit sits this % beyond the trigger.
+    ANGEL_SL_LIMIT_BUFFER_PCT: positiveNumber(1),
+    // Where the daily Angel One instrument list is cached.
+    INSTRUMENT_CACHE_DIR: z.preprocess(emptyToUndefined, z.string().default(".cache")),
 
     // Paper trading starting balances
     PAPER_BALANCE_USDT: positiveNumber(10000),

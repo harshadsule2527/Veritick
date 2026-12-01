@@ -106,6 +106,23 @@ interface AngelOverview {
   orders: AngelOrder[];
 }
 
+interface SymbolInfo {
+  rules: { tickSize: string; stepSize: string; marketStepSize: string; minQty: number; minNotional: number; status: string };
+  markPrice: number;
+}
+
+interface InstrumentHit {
+  symbol: string;
+  token: string;
+  exchange: string;
+  name: string;
+  instrumentType: string;
+  expiry: string;
+  strike: number | null;
+  lotSize: number;
+  tickSize: number;
+}
+
 interface PendingLiveOrder {
   broker: string;
   ticker: string;
@@ -228,7 +245,10 @@ export const BrokerCryptoConnector: React.FC<BrokerCryptoConnectorProps> = ({
 
   // Angel One order pad
   const [angelSymbol, setAngelSymbol] = useState("");
-  const [angelToken, setAngelToken] = useState("");
+  const [angelInstrument, setAngelInstrument] = useState<InstrumentHit | null>(null);
+  const [angelHits, setAngelHits] = useState<InstrumentHit[]>([]);
+  const [angelSearchError, setAngelSearchError] = useState<string | null>(null);
+  const [angelStopLoss, setAngelStopLoss] = useState(0);
   const [angelExchange, setAngelExchange] = useState("NSE");
   const [angelSide, setAngelSide] = useState<"BUY" | "SELL">(initialType);
   const [angelProductType, setAngelProductType] = useState("INTRADAY");
@@ -242,6 +262,56 @@ export const BrokerCryptoConnector: React.FC<BrokerCryptoConnectorProps> = ({
   const [angelPin, setAngelPin] = useState("");
 
   const [copied, setCopied] = useState<string | null>(null);
+  const [binInfo, setBinInfo] = useState<SymbolInfo | null>(null);
+
+  // Binance rules and mark price for the selected pair, so the pad shows valid steps before submitting.
+  useEffect(() => {
+    if (!/^[A-Z0-9]{5,20}$/.test(binSymbol)) {
+      setBinInfo(null);
+      return;
+    }
+    let cancelled = false;
+    const t = setTimeout(() => {
+      api<SymbolInfo>(`/api/binance/symbol/${binSymbol}`)
+        .then((d) => !cancelled && setBinInfo(d))
+        .catch(() => !cancelled && setBinInfo(null));
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [binSymbol, trading?.mode]);
+
+  // Angel One instrument search as you type.
+  useEffect(() => {
+    const q = angelSymbol.trim();
+    if (q.length < 2 || angelInstrument?.symbol === q) {
+      setAngelHits([]);
+      return;
+    }
+    let cancelled = false;
+    const t = setTimeout(() => {
+      api<{ results: InstrumentHit[] }>(`/api/angelone/instruments?q=${encodeURIComponent(q)}&exchange=${angelExchange}`)
+        .then((d) => {
+          if (cancelled) return;
+          setAngelHits(d.results);
+          setAngelSearchError(null);
+        })
+        .catch((err) => !cancelled && setAngelSearchError(errorMessage(err)));
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [angelSymbol, angelExchange, angelInstrument]);
+
+  const pickInstrument = (hit: InstrumentHit) => {
+    setAngelInstrument(hit);
+    setAngelSymbol(hit.symbol);
+    setAngelExchange(hit.exchange);
+    setAngelHits([]);
+    if (angelQty % hit.lotSize !== 0) setAngelQty(hit.lotSize);
+  };
   const bannerRef = useRef<HTMLDivElement>(null);
 
   // Errors and warnings must be seen: bring the banner into view when it appears.
@@ -365,7 +435,7 @@ export const BrokerCryptoConnector: React.FC<BrokerCryptoConnectorProps> = ({
     setPendingLive({
       broker: "Binance USDT-M Futures — MAINNET",
       ticker: binSymbol,
-      action: `${binSide} · ${binLeverage}x`,
+      action: `${binSide} · ${binLeverage}x${binStopLoss ? ` · SL ${binStopLoss}` : ""}${binTakeProfit ? ` · TP ${binTakeProfit}` : ""}`,
       qty: String(binQty),
       price: binOrderType === "LIMIT" ? `${num(binPrice, 8)} USDT` : "Market",
       notional: binOrderType === "LIMIT" ? `≈ ${num(binPrice * binQty)} USDT` : "Market price at execution",
@@ -404,7 +474,8 @@ export const BrokerCryptoConnector: React.FC<BrokerCryptoConnectorProps> = ({
       return api<OrderResult>("/api/angelone/place-order", {
         body: {
           symbol: angelSymbol,
-          symbolToken: angelToken || undefined,
+          symbolToken: angelInstrument?.symbol === angelSymbol ? angelInstrument.token : undefined,
+          stopLoss: angelStopLoss || undefined,
           exchange: angelExchange,
           side: angelSide,
           productType: angelProductType,
@@ -421,8 +492,8 @@ export const BrokerCryptoConnector: React.FC<BrokerCryptoConnectorProps> = ({
     if (!isLive) return submitAngel(false);
     setPendingLive({
       broker: "Angel One SmartAPI — LIVE",
-      ticker: `${angelSymbol} (${angelExchange}, token ${angelToken || "missing"})`,
-      action: `${angelSide} · ${angelProductType}`,
+      ticker: `${angelSymbol} (${angelExchange})`,
+      action: `${angelSide} · ${angelProductType}${angelStopLoss ? ` · stop ₹${num(angelStopLoss)}` : ""}`,
       qty: String(angelQty),
       price: angelOrderType === "LIMIT" ? `₹${num(angelPrice)}` : "Market",
       notional: angelOrderType === "LIMIT" ? `≈ ₹${num(angelPrice * angelQty)}` : "Market price at execution",
@@ -637,6 +708,14 @@ export const BrokerCryptoConnector: React.FC<BrokerCryptoConnectorProps> = ({
               </div>
             </div>
 
+            {binInfo && (
+              <p className="text-[11px] font-mono text-gray-400 -mt-2">
+                Mark {num(binInfo.markPrice, (binInfo.rules.tickSize.split(".")[1] ?? "").replace(/0+$/, "").length)} USDT · qty step {binOrderType === "MARKET" ? binInfo.rules.marketStepSize : binInfo.rules.stepSize} · tick{" "}
+                {binInfo.rules.tickSize} · min order {binInfo.rules.minNotional} USDT
+                {binQty > 0 && ` · this order ≈ ${num(binQty * (binOrderType === "LIMIT" && binPrice ? binPrice : binInfo.markPrice))} USDT`}
+              </p>
+            )}
+
             <Toggle options={SIDE_OPTIONS} value={binSide} onChange={(v) => setBinSide(v as "BUY" | "SELL")} />
 
             <div>
@@ -701,7 +780,9 @@ export const BrokerCryptoConnector: React.FC<BrokerCryptoConnectorProps> = ({
                 <input type="number" min={0} step="any" aria-label="Binance take profit" value={binTakeProfit} onChange={(e) => setBinTakeProfit(Number(e.target.value))} className={input} />
               </div>
               <p className="col-span-2 text-[11px] text-amber-300/90 font-sans">
-                Stop loss and take profit are not sent to Binance yet. In Testnet/Live mode, set them on Binance yourself.
+                In Testnet/Live mode both are placed on Binance as close-position orders right after a MARKET entry fills
+                {trading?.requireStopLoss ? "; a stop-loss is required" : ""}. If Binance rejects the stop-loss, the position is closed
+                immediately.
               </p>
             </div>
 
@@ -904,30 +985,16 @@ export const BrokerCryptoConnector: React.FC<BrokerCryptoConnectorProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs font-mono">
               <div>
-                <label className="text-gray-400 block mb-1">Trading symbol</label>
-                <input
-                  aria-label="Angel One trading symbol"
-                  value={angelSymbol}
-                  onChange={(e) => setAngelSymbol(e.target.value.toUpperCase())}
-                  placeholder="e.g. RELIANCE-EQ"
-                  className={input}
-                />
-              </div>
-              <div>
-                <label className="text-gray-400 block mb-1">
-                  Symbol token {isLive && <span className="text-rose-400">(required for live)</span>}
-                </label>
-                <input
-                  aria-label="Angel One symbol token"
-                  value={angelToken}
-                  onChange={(e) => setAngelToken(e.target.value.replace(/\D/g, ""))}
-                  placeholder="from Angel One instrument list"
-                  className={input}
-                />
-              </div>
-              <div>
                 <label className="text-gray-400 block mb-1">Exchange</label>
-                <select aria-label="Angel One exchange" value={angelExchange} onChange={(e) => setAngelExchange(e.target.value)} className={input}>
+                <select
+                  aria-label="Angel One exchange"
+                  value={angelExchange}
+                  onChange={(e) => {
+                    setAngelExchange(e.target.value);
+                    setAngelInstrument(null);
+                  }}
+                  className={input}
+                >
                   <option value="NSE">NSE (equity)</option>
                   <option value="BSE">BSE (equity)</option>
                   <option value="NFO">NFO (NSE F&amp;O)</option>
@@ -935,11 +1002,51 @@ export const BrokerCryptoConnector: React.FC<BrokerCryptoConnectorProps> = ({
                   <option value="MCX">MCX (commodities)</option>
                 </select>
               </div>
+              <div className="sm:col-span-2 relative">
+                <label className="text-gray-400 block mb-1">Instrument</label>
+                <input
+                  aria-label="Angel One trading symbol"
+                  value={angelSymbol}
+                  onChange={(e) => {
+                    setAngelSymbol(e.target.value.toUpperCase());
+                    setAngelInstrument(null);
+                  }}
+                  placeholder="Search, e.g. RELIANCE or NIFTY 26000 CE"
+                  autoComplete="off"
+                  className={input}
+                />
+                {angelHits.length > 0 && (
+                  <ul aria-label="Matching instruments" className="absolute z-20 mt-1 w-full max-h-64 overflow-y-auto bg-gray-950 border border-gray-700 rounded-xl shadow-2xl">
+                    {angelHits.map((h) => (
+                      <li key={`${h.exchange}-${h.token}`}>
+                        <button
+                          type="button"
+                          onClick={() => pickInstrument(h)}
+                          className="w-full text-left px-3 py-2 hover:bg-gray-800 flex justify-between gap-3 cursor-pointer"
+                        >
+                          <span className="text-white font-bold">{h.symbol}</span>
+                          <span className="text-gray-400">
+                            {h.exchange} · lot {h.lotSize}
+                            {h.expiry ? ` · ${h.expiry}` : ""}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <p className="text-[11px] mt-1 text-gray-500 font-sans">
+                  {angelInstrument
+                    ? `Token ${angelInstrument.token} · lot size ${angelInstrument.lotSize} · tick ₹${angelInstrument.tickSize}${angelInstrument.expiry ? ` · expires ${angelInstrument.expiry}` : ""}`
+                    : angelSearchError
+                    ? angelSearchError
+                    : "Pick a contract from the list so the token, lot size and tick size are known."}
+                </p>
+              </div>
             </div>
 
             <Toggle options={SIDE_OPTIONS} value={angelSide} onChange={(v) => setAngelSide(v as "BUY" | "SELL")} />
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs font-mono">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 text-xs font-mono">
               <div>
                 <label className="text-gray-400 block mb-1">Product</label>
                 <select aria-label="Angel One product type" value={angelProductType} onChange={(e) => setAngelProductType(e.target.value)} className={input}>
@@ -961,12 +1068,17 @@ export const BrokerCryptoConnector: React.FC<BrokerCryptoConnectorProps> = ({
               </div>
               <div>
                 <label className="text-gray-400 block mb-1">Price (₹)</label>
-                <input type="number" min={0} step="0.05" aria-label="Angel One price" value={angelPrice} onChange={(e) => setAngelPrice(Number(e.target.value))} className={input} />
+                <input type="number" min={0} step={angelInstrument?.tickSize || 0.05} aria-label="Angel One price" value={angelPrice} onChange={(e) => setAngelPrice(Number(e.target.value))} className={input} />
+              </div>
+              <div>
+                <label className="text-rose-400 block mb-1">Stop-loss trigger (₹)</label>
+                <input type="number" min={0} step={angelInstrument?.tickSize || 0.05} aria-label="Angel One stop loss" value={angelStopLoss} onChange={(e) => setAngelStopLoss(Number(e.target.value))} className={input} />
               </div>
             </div>
             <p className="text-[11px] text-gray-400">
-              Paper orders fill at the price you enter. For F&amp;O, quantity is in units (lots × lot size). Automatic instrument lookup
-              is coming in Phase 2.
+              Paper orders fill at the price you enter. Quantity is in units: for F&amp;O, lots × lot size. In LIVE mode the stop-loss is placed
+              as a STOPLOSS_LIMIT order once the entry is confirmed filled{trading?.requireStopLoss ? " and is required" : ""}. Take-profit
+              is not offered for Angel One, because without OCO orders a leftover exit could open a new position.
             </p>
 
             <button
@@ -1113,7 +1225,7 @@ export const BrokerCryptoConnector: React.FC<BrokerCryptoConnectorProps> = ({
               key: "binance",
               title: "Binance futures",
               url: `${window.location.origin}/api/webhooks/binance`,
-              payload: { secret: "<your WEBHOOK_SECRET>", ticker: "{{ticker}}", action: "{{strategy.order.action}}", quantity: 0.001, leverage: 1 },
+              payload: { secret: "<your WEBHOOK_SECRET>", ticker: "{{ticker}}", action: "{{strategy.order.action}}", quantity: 0.001, leverage: 1, stopLoss: 0, takeProfit: 0 },
             },
             {
               key: "angel",
@@ -1122,10 +1234,10 @@ export const BrokerCryptoConnector: React.FC<BrokerCryptoConnectorProps> = ({
               payload: {
                 secret: "<your WEBHOOK_SECRET>",
                 ticker: "RELIANCE-EQ",
-                symbolToken: "<instrument token>",
                 exchange: "NSE",
                 action: "{{strategy.order.action}}",
                 qty: 1,
+                stopLoss: 0,
                 productType: "INTRADAY",
                 orderType: "MARKET",
               },
@@ -1230,7 +1342,8 @@ export const BrokerCryptoConnector: React.FC<BrokerCryptoConnectorProps> = ({
               ))}
             </dl>
             <p className="text-[11px] text-gray-400">
-              The server checks your per-order and daily-loss limits before sending. No stop loss is placed automatically.
+              The server checks your per-order and daily-loss limits before sending. Any stop-loss is placed right after the entry fills;
+              if the broker rejects it, the position is exited at market.
             </p>
             <div className="grid grid-cols-2 gap-3">
               <button

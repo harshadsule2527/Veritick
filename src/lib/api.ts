@@ -66,6 +66,8 @@ export interface TradingState {
     angelone: { configured: boolean; pinConfigured: boolean; session: AngelSessionInfo };
   };
   aiConfigured: boolean;
+  requireStopLoss: boolean;
+  instruments: { loaded: boolean; count: number; forDay: string | null };
 }
 
 export interface AngelSessionInfo {

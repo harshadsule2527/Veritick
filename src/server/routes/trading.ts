@@ -3,6 +3,7 @@ import { z } from "zod";
 import { angelSessionInfo } from "../angelService";
 import { config } from "../config";
 import { DEMO_SIGNALS } from "../demoSignals";
+import { instrumentsStatus } from "../instruments";
 import { riskLimits } from "../risk";
 import { brokerConfig, getKillSwitch, getMode, setKillSwitch, setMode } from "../tradingState";
 
@@ -20,6 +21,8 @@ function tradingState() {
       angelone: { configured: brokerConfig.angel, pinConfigured: brokerConfig.angelPin, session: angelSessionInfo() },
     },
     aiConfigured: Boolean(config.GEMINI_API_KEY),
+    requireStopLoss: config.REQUIRE_STOP_LOSS,
+    instruments: instrumentsStatus(),
   };
 }
 

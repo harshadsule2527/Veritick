@@ -4,6 +4,7 @@ import path from "path";
 import { config } from "./src/server/config";
 import { authRouter, requireAuth, requireClientHeader } from "./src/server/auth";
 import { errorHandler, HttpError, log } from "./src/server/http";
+import { ensureInstruments } from "./src/server/instruments";
 import { aiRouter } from "./src/server/routes/ai";
 import { brokersRouter } from "./src/server/routes/brokers";
 import { tradingRouter } from "./src/server/routes/trading";
@@ -70,6 +71,8 @@ async function startServer() {
       liveTradingEnabled: config.LIVE_TRADING_ENABLED,
       webhookTradingEnabled: config.WEBHOOK_TRADING_ENABLED,
     });
+    // Warm the Angel One instrument list in the background (~40 MB, cached on disk per day).
+    ensureInstruments().catch((err) => log("instruments.load_failed", { error: (err as Error).message }));
   });
 }
 

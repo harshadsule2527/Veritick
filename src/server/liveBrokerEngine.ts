@@ -47,6 +47,18 @@ export interface BinanceLivePosition {
   pnlPercent: number;
 }
 
+export interface BinanceSymbolRules {
+  symbol: string;
+  status: string;
+  tickSize: string;
+  stepSize: string;
+  minQty: number;
+  maxQty: number;
+  marketStepSize: string;
+  marketMaxQty: number;
+  minNotional: number;
+}
+
 export class BinanceLiveEngine {
   static baseUrl(network: BinanceNetwork): string {
     return network === "TESTNET" ? "https://testnet.binancefuture.com" : "https://fapi.binance.com";
@@ -56,17 +68,100 @@ export class BinanceLiveEngine {
     return crypto.createHmac("sha256", secretKey).update(queryString).digest("hex");
   }
 
+  // ---- Clock sync: signed requests fail with -1021 if our clock drifts from Binance's. ----
+  private static clock: Partial<Record<BinanceNetwork, { offset: number; syncedAt: number }>> = {};
+
+  static async serverTimestamp(network: BinanceNetwork): Promise<number> {
+    const c = this.clock[network];
+    if (!c || Date.now() - c.syncedAt > 10 * 60_000) {
+      const sentAt = Date.now();
+      const { ok, data } = await fetchJson(`${this.baseUrl(network)}/fapi/v1/time`);
+      const receivedAt = Date.now();
+      if (ok && typeof data?.serverTime === "number") {
+        this.clock[network] = { offset: data.serverTime - Math.round((sentAt + receivedAt) / 2), syncedAt: receivedAt };
+      } else if (!c) {
+        this.clock[network] = { offset: 0, syncedAt: receivedAt - 9 * 60_000 }; // retry soon
+      }
+    }
+    return Date.now() + (this.clock[network]?.offset ?? 0);
+  }
+
   private static async signedRequest(
     creds: BinanceCredentials,
     method: "GET" | "POST" | "DELETE",
     path: string,
     params: Record<string, string> = {}
   ) {
-    const query = new URLSearchParams({ ...params, timestamp: Date.now().toString(), recvWindow: "5000" }).toString();
+    const timestamp = await this.serverTimestamp(creds.network);
+    const query = new URLSearchParams({ ...params, timestamp: timestamp.toString(), recvWindow: "5000" }).toString();
     const url = `${this.baseUrl(creds.network)}${path}?${query}&signature=${this.sign(query, creds.secretKey)}`;
     const { ok, status, data } = await fetchJson(url, { method, headers: { "X-MBX-APIKEY": creds.apiKey } });
-    if (!ok) throw new Error(`Binance ${path} failed: ${data?.msg || `HTTP ${status}`}`);
+    if (!ok) throw new Error(`Binance ${path} failed: ${data?.msg || `HTTP ${status}`}${data?.code ? ` (${data.code})` : ""}`);
     return data;
+  }
+
+  // ---- Exchange rules (step size, tick size, minimum order value), cached for an hour. ----
+  private static rulesCache: Partial<Record<BinanceNetwork, { at: number; symbols: Map<string, BinanceSymbolRules> }>> = {};
+
+  static async getSymbolRules(network: BinanceNetwork, symbol: string): Promise<BinanceSymbolRules> {
+    let cache = this.rulesCache[network];
+    if (!cache || Date.now() - cache.at > 3600_000) {
+      const { ok, status, data } = await fetchJson(`${this.baseUrl(network)}/fapi/v1/exchangeInfo`);
+      if (!ok || !Array.isArray(data?.symbols)) throw new Error(`Binance exchange info failed: ${data?.msg || `HTTP ${status}`}`);
+      const symbols = new Map<string, BinanceSymbolRules>();
+      for (const s of data.symbols) {
+        const f = (type: string) => (s.filters as any[]).find((x) => x.filterType === type) || {};
+        const lot = f("LOT_SIZE");
+        const marketLot = f("MARKET_LOT_SIZE");
+        symbols.set(s.symbol, {
+          symbol: s.symbol,
+          status: s.status,
+          tickSize: String(f("PRICE_FILTER").tickSize ?? "0.01"),
+          stepSize: String(lot.stepSize ?? "0.001"),
+          minQty: parseFloat(lot.minQty ?? "0"),
+          maxQty: parseFloat(lot.maxQty ?? "Infinity"),
+          marketStepSize: String(marketLot.stepSize ?? lot.stepSize ?? "0.001"),
+          marketMaxQty: parseFloat(marketLot.maxQty ?? lot.maxQty ?? "Infinity"),
+          minNotional: parseFloat(f("MIN_NOTIONAL").notional ?? "0"),
+        });
+      }
+      cache = { at: Date.now(), symbols };
+      this.rulesCache[network] = cache;
+    }
+    const rules = cache.symbols.get(symbol);
+    if (!rules) throw new Error(`${symbol} is not a Binance USDT-M futures symbol.`);
+    return rules;
+  }
+
+  /** True when the account uses Hedge Mode (separate LONG/SHORT positions). */
+  static async isHedgeMode(creds: BinanceCredentials): Promise<boolean> {
+    const data = await this.signedRequest(creds, "GET", "/fapi/v1/positionSide/dual");
+    return Boolean(data?.dualSidePosition);
+  }
+
+  /**
+   * Conditional orders (stop-loss / take-profit) live on the Algo Service since 2025-12-09;
+   * /fapi/v1/order rejects them with -4120. closePosition=true closes the whole position when triggered.
+   */
+  static async placeProtectiveOrder(
+    creds: BinanceCredentials,
+    params: { symbol: string; side: "BUY" | "SELL"; type: "STOP_MARKET" | "TAKE_PROFIT_MARKET"; triggerPrice: string }
+  ) {
+    const data = await this.signedRequest(creds, "POST", "/fapi/v1/algoOrder", {
+      algoType: "CONDITIONAL",
+      symbol: params.symbol,
+      side: params.side,
+      type: params.type,
+      triggerPrice: params.triggerPrice,
+      closePosition: "true",
+      workingType: "MARK_PRICE",
+    });
+    return { algoId: String(data?.algoId ?? ""), status: String(data?.algoStatus ?? "NEW") };
+  }
+
+  /** Cancels every open conditional (algo) order on a symbol. */
+  static async cancelProtectiveOrders(creds: BinanceCredentials, symbol: string) {
+    await this.signedRequest(creds, "DELETE", "/fapi/v1/algoOpenOrders", { symbol });
   }
 
   /** Public mark price; no key needed. */
@@ -143,8 +238,9 @@ export class BinanceLiveEngine {
       symbol: string;
       side: "BUY" | "SELL";
       type: "MARKET" | "LIMIT";
-      quantity: number;
-      price?: number;
+      /** Exact decimal strings, already rounded to the symbol's step/tick size. */
+      quantity: string;
+      price?: string;
       leverage?: number;
       reduceOnly?: boolean;
     }
@@ -157,12 +253,12 @@ export class BinanceLiveEngine {
       symbol,
       side,
       type,
-      quantity: quantity.toString(),
+      quantity,
       newOrderRespType: "RESULT",
     };
     if (type === "LIMIT") {
       if (!price) throw new Error("LIMIT orders need a price.");
-      query.price = price.toString();
+      query.price = price;
       query.timeInForce = "GTC";
     }
     if (reduceOnly) query.reduceOnly = "true";
@@ -182,7 +278,7 @@ export class BinanceLiveEngine {
   }
 
   /** Market reduce-only order that can only shrink an existing position. */
-  static async closePosition(creds: BinanceCredentials, symbol: string, side: "LONG" | "SHORT", quantity: number) {
+  static async closePosition(creds: BinanceCredentials, symbol: string, side: "LONG" | "SHORT", quantity: string) {
     return this.placeOrder(creds, {
       symbol,
       side: side === "LONG" ? "SELL" : "BUY",
@@ -321,6 +417,7 @@ export class AngelOneLiveEngine {
       qty: parseInt(o.quantity, 10),
       price: parseFloat(o.averageprice || o.price || "0"),
       status: String(o.orderstatus || o.status || "").toUpperCase(),
+      variety: String(o.variety || "NORMAL"),
       timestamp: o.updatetime || "",
     }));
   }
@@ -344,13 +441,16 @@ export class AngelOneLiveEngine {
       exchange: string;
       side: "BUY" | "SELL";
       productType: AngelProductType;
-      orderType: "MARKET" | "LIMIT";
+      orderType: "MARKET" | "LIMIT" | "STOPLOSS_LIMIT";
       qty: number;
-      price?: number;
+      /** Exact decimal strings rounded to the instrument's tick size. */
+      price?: string;
+      triggerPrice?: string;
     }
   ) {
+    const isStop = params.orderType === "STOPLOSS_LIMIT";
     const d = await this.request("/rest/secure/angelbroking/order/v1/placeOrder", creds.apiKey, creds.jwtToken, {
-      variety: "NORMAL",
+      variety: isStop ? "STOPLOSS" : "NORMAL",
       tradingsymbol: params.tradingSymbol,
       symboltoken: params.symbolToken,
       transactiontype: params.side,
@@ -358,13 +458,36 @@ export class AngelOneLiveEngine {
       ordertype: params.orderType,
       producttype: params.productType,
       duration: "DAY",
-      price: params.orderType === "LIMIT" && params.price ? params.price.toString() : "0",
+      price: params.orderType === "MARKET" ? "0" : params.price ?? "0",
+      triggerprice: isStop ? params.triggerPrice ?? "0" : "0",
       squareoff: "0",
       stoploss: "0",
       quantity: params.qty.toString(),
     });
     if (!d?.orderid) throw new Error("Angel One accepted the request but returned no order ID.");
-    // Placed is not filled: the exchange may still reject it. Check the order book for the final status.
-    return { orderId: String(d.orderid), status: "PLACED" };
+    // Placed is not filled: the exchange may still reject it. Check the order status for the outcome.
+    return { orderId: String(d.orderid), uniqueOrderId: d.uniqueorderid ? String(d.uniqueorderid) : "", status: "PLACED" };
+  }
+
+  /** Status of a single order by its unique order ID. */
+  static async getOrderDetails(creds: AngelOneCredentials, uniqueOrderId: string) {
+    const d = await this.request(
+      `/rest/secure/angelbroking/order/v1/details/${encodeURIComponent(uniqueOrderId)}`,
+      creds.apiKey,
+      creds.jwtToken
+    );
+    return {
+      status: String(d?.orderstatus || d?.status || "").toLowerCase(),
+      filledQty: parseInt(d?.filledshares ?? "0", 10) || 0,
+      averagePrice: parseFloat(d?.averageprice ?? "0") || 0,
+      reason: String(d?.text || ""),
+    };
+  }
+
+  static async cancelOrder(creds: AngelOneCredentials, variety: string, orderId: string) {
+    await this.request("/rest/secure/angelbroking/order/v1/cancelOrder", creds.apiKey, creds.jwtToken, {
+      variety,
+      orderid: orderId,
+    });
   }
 }

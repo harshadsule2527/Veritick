@@ -38,5 +38,6 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
 }
 
 export function log(event: string, data: Record<string, unknown> = {}) {
+  if (process.env.NODE_ENV === "test" && !process.env.TEST_LOGS) return;
   console.log(JSON.stringify({ ts: new Date().toISOString(), event, ...data }));
 }
