@@ -15,6 +15,7 @@ import {
   Sparkles,
   Globe,
   CheckCircle2,
+  LogOut,
 } from "lucide-react";
 
 interface HeaderProps {
@@ -23,6 +24,7 @@ interface HeaderProps {
   selectedTicker: string;
   setSelectedTicker: (ticker: string) => void;
   onOpenAIChat: () => void;
+  onLogout: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -31,6 +33,7 @@ export const Header: React.FC<HeaderProps> = ({
   selectedTicker,
   setSelectedTicker,
   onOpenAIChat,
+  onLogout,
 }) => {
   const [tickerCategory, setTickerCategory] = useState<"ALL_INDIAN" | "NSE_EQUITY" | "INR_CRYPTO" | "GLOBAL">("ALL_INDIAN");
 
@@ -268,6 +271,15 @@ export const Header: React.FC<HeaderProps> = ({
           >
             <Sparkles className="w-4 h-4 text-amber-300 fill-amber-300" />
             <span className="hidden sm:inline">Ask AI Advisor</span>
+          </button>
+          <button
+            onClick={onLogout}
+            title="Sign out"
+            aria-label="Sign out"
+            className="flex items-center gap-1.5 bg-gray-900 hover:bg-gray-800 border border-gray-800 text-gray-300 px-3 py-2 rounded-xl text-xs font-bold cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            <span className="hidden sm:inline">Sign out</span>
           </button>
         </div>
       </div>

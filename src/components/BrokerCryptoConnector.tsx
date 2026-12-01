@@ -1,54 +1,25 @@
-import React, { useState, useEffect } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ShieldCheck,
-  Zap,
-  Key,
-  UserCheck,
-  TrendingUp,
-  TrendingDown,
-  DollarSign,
-  IndianRupee,
-  RefreshCw,
   AlertTriangle,
-  CheckCircle2,
-  Lock,
-  Layers,
-  Send,
-  Sliders,
-  Sparkles,
-  ExternalLink,
-  Copy,
   Check,
+  CheckCircle2,
+  Copy,
+  Key,
+  Layers,
+  LogOut,
+  Octagon,
+  RefreshCw,
+  Send,
+  ShieldCheck,
+  TrendingDown,
+  TrendingUp,
+  UserCheck,
   XCircle,
-  Play,
-  Square,
-  Globe,
-  Cpu,
-  ArrowRight,
-  Wallet,
-  Percent,
+  Zap,
 } from "lucide-react";
+import { api, errorMessage, type OrderResult, type TradingMode, type TradingState } from "../lib/api";
 
-interface BinanceSession {
-  isConnected: boolean;
-  accountName: string;
-  apiKey: string;
-  network: "MAINNET" | "TESTNET";
-  accountType: "USDT_M_FUTURES" | "SPOT";
-  connectedAt: string;
-  permissions: string[];
-}
-
-interface BinanceAccount {
-  totalWalletBalance: number;
-  availableBalance: number;
-  totalUnrealizedPnl: number;
-  marginBalance: number;
-  maintMargin: number;
-  marginRatio: number;
-  dailyPnl: number;
-  currency: string;
-}
+// ---------- API shapes ----------
 
 interface BinancePosition {
   id: string;
@@ -60,7 +31,6 @@ interface BinancePosition {
   markPrice: number;
   liqPrice: number;
   leverage: number;
-  marginType: string;
   margin: number;
   pnl: number;
   pnlPercent: number;
@@ -77,28 +47,26 @@ interface BinanceOrder {
   avgPrice: number;
   status: string;
   time: string;
+  source?: string;
 }
 
-interface AngelOneSession {
-  isConnected: boolean;
-  clientCode: string;
-  clientName: string;
-  email: string;
-  apiKey: string;
-  feedToken: string;
-  exchanges: string[];
-  connectedAt: string;
+interface BinanceOverview {
+  mode: TradingMode;
+  network: "MAINNET" | "TESTNET";
+  source: "paper" | "broker";
+  configured: { mainnet: boolean; testnet: boolean };
+  account: {
+    totalWalletBalance: number;
+    availableBalance: number;
+    totalUnrealizedPnl: number;
+    marginBalance: number;
+    marginRatio: number;
+  };
+  positions: BinancePosition[];
+  orders: BinanceOrder[];
 }
 
-interface AngelOneFunds {
-  availableCash: number;
-  collateralMargin: number;
-  usedMargin: number;
-  totalBalance: number;
-  todaysPnl: number;
-}
-
-interface AngelOnePosition {
+interface AngelPosition {
   id: string;
   symbol: string;
   tradingSymbol: string;
@@ -112,17 +80,40 @@ interface AngelOnePosition {
   pnlPercent: number;
 }
 
-interface AngelOneOrder {
+interface AngelOrder {
   orderId: string;
   symbol: string;
   exchange: string;
-  type: "BUY" | "SELL";
+  type: string;
   productType: string;
   orderType: string;
   qty: number;
   price: number;
   status: string;
   timestamp: string;
+}
+
+interface AngelOverview {
+  mode: TradingMode;
+  configured: boolean;
+  pinConfigured: boolean;
+  session: { connected: boolean; clientCode?: string; clientName?: string; connectedAt?: string };
+  source: "paper" | "broker";
+  note?: string;
+  needsLogin?: boolean;
+  funds: { availableCash: number; collateralMargin: number; usedMargin: number; totalBalance: number; todaysPnl: number } | null;
+  positions: AngelPosition[];
+  orders: AngelOrder[];
+}
+
+interface PendingLiveOrder {
+  broker: string;
+  ticker: string;
+  action: string;
+  qty: string;
+  price: string;
+  notional: string;
+  run: () => Promise<void>;
 }
 
 interface BrokerCryptoConnectorProps {
@@ -134,1337 +125,709 @@ interface BrokerCryptoConnectorProps {
   onShowToast?: (msg: string) => void;
 }
 
+// ---------- Helpers ----------
+
+const MODE_META: Record<TradingMode, { label: string; badge: string; active: string }> = {
+  SIMULATION: {
+    label: "PAPER TRADING",
+    badge: "bg-emerald-500/20 text-emerald-400 border-emerald-500/40",
+    active: "bg-emerald-500 text-gray-950 shadow-md shadow-emerald-500/20",
+  },
+  TESTNET: {
+    label: "BINANCE TESTNET",
+    badge: "bg-amber-400/20 text-amber-300 border-amber-400/40",
+    active: "bg-amber-400 text-gray-950 shadow-md shadow-amber-400/20",
+  },
+  LIVE: {
+    label: "LIVE — REAL MONEY",
+    badge: "bg-red-500/20 text-red-400 border-red-500/40 animate-pulse",
+    active: "bg-red-500 text-white shadow-md shadow-red-500/30 ring-2 ring-red-400/50",
+  },
+};
+
+const num = (n: number | undefined, digits = 2) =>
+  (n ?? 0).toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: digits });
+const signed = (n: number, prefix = "") => `${n >= 0 ? "+" : "−"}${prefix}${num(Math.abs(n))}`;
+const pnlClass = (n: number) => (n >= 0 ? "text-emerald-400" : "text-rose-400");
+const fmtTime = (iso: string) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString([], { month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+};
+
+const card = "bg-[#0e121b] border border-gray-800 rounded-2xl shadow-xl";
+const input =
+  "w-full bg-gray-900 border border-gray-700 rounded-xl px-3.5 py-2.5 text-white font-bold focus:outline-none focus:border-emerald-500 disabled:opacity-50";
+
+const Stat: React.FC<{ label: string; value: React.ReactNode; hint?: string; tone?: string }> = ({ label, value, hint, tone = "text-white" }) => (
+  <div className="bg-[#0e121b] border border-gray-800 p-4 rounded-xl">
+    <span className="text-gray-400 text-[11px] block">{label}</span>
+    <strong className={`text-lg font-black font-mono ${tone}`}>{value}</strong>
+    {hint && <span className="text-[10px] text-gray-500 block mt-0.5 font-mono">{hint}</span>}
+  </div>
+);
+
+const Toggle: React.FC<{ options: { value: string; label: string; tone: string }[]; value: string; onChange: (v: string) => void }> = ({
+  options,
+  value,
+  onChange,
+}) => (
+  <div className="grid grid-cols-2 gap-3 text-sm font-mono">
+    {options.map((o) => (
+      <button
+        key={o.value}
+        type="button"
+        onClick={() => onChange(o.value)}
+        className={`py-3 rounded-xl font-black transition-all cursor-pointer flex items-center justify-center gap-2 ${
+          value === o.value ? o.tone : "bg-gray-900 text-gray-400 hover:text-white"
+        }`}
+      >
+        {o.value === "BUY" ? <TrendingUp className="w-5 h-5" /> : <TrendingDown className="w-5 h-5" />}
+        {o.label}
+      </button>
+    ))}
+  </div>
+);
+
+const SIDE_OPTIONS = [
+  { value: "BUY", label: "BUY / LONG", tone: "bg-emerald-500 text-gray-950 shadow-lg shadow-emerald-500/25" },
+  { value: "SELL", label: "SELL / SHORT", tone: "bg-rose-500 text-white shadow-lg shadow-rose-500/25" },
+];
+
+// ---------- Component ----------
+
 export const BrokerCryptoConnector: React.FC<BrokerCryptoConnectorProps> = ({
   initialSymbol = "BTCUSDT",
   initialType = "BUY",
-  initialEntry = 65890,
-  initialStopLoss = 63500,
-  initialTarget = 70500,
+  initialEntry = 0,
+  initialStopLoss = 0,
+  initialTarget = 0,
   onShowToast,
 }) => {
-  // Global Execution Environment: LIVE vs TESTNET vs SIMULATION
-  const [executionMode, setExecutionMode] = useState<"LIVE" | "TESTNET" | "SIMULATION">("SIMULATION");
-  const [showLiveConfirmModal, setShowLiveConfirmModal] = useState<boolean>(false);
-  const [pendingLiveAction, setPendingLiveAction] = useState<(() => Promise<void>) | null>(null);
-  const [pendingActionDetails, setPendingActionDetails] = useState<{
-    broker: string;
-    ticker: string;
-    action: string;
-    qty: number | string;
-    price: number;
-    notional: number;
-  } | null>(null);
+  const isCryptoSymbol = (s?: string) => Boolean(s && (s.includes("/") || s.toUpperCase().endsWith("USDT")));
 
-  // Active Broker / Exchange Tab
-  const [selectedExchange, setSelectedExchange] = useState<
-    "binance" | "angelone" | "coindcx" | "bybit" | "webhook"
-  >(initialSymbol?.includes("NIFTY") || initialSymbol?.includes("RELIANCE") ? "angelone" : "binance");
-
-  // ================= BINANCE STATE =================
-  const [binSession, setBinSession] = useState<BinanceSession | null>(null);
-  const [binAccount, setBinAccount] = useState<BinanceAccount | null>(null);
-  const [binPositions, setBinPositions] = useState<BinancePosition[]>([]);
-  const [binOrders, setBinOrders] = useState<BinanceOrder[]>([]);
-  const [binLoading, setBinLoading] = useState<boolean>(true);
-
-  // Binance Login Modal
-  const [isBinLoginOpen, setIsBinLoginOpen] = useState<boolean>(false);
-  const [binApiKey, setBinApiKey] = useState<string>("");
-  const [binSecretKey, setBinSecretKey] = useState<string>("••••••••••••••••••••••••••••••••••••••••");
-  const [binNetwork, setBinNetwork] = useState<"MAINNET" | "TESTNET">("MAINNET");
-  const [binAccountType, setBinAccountType] = useState<"USDT_M_FUTURES" | "SPOT">("USDT_M_FUTURES");
-  const [binIsConnecting, setBinIsConnecting] = useState<boolean>(false);
-
-  // Binance Execution Pad
-  const [binSymbol, setBinSymbol] = useState<string>(
-    initialSymbol && !initialSymbol.includes("NIFTY") ? initialSymbol.replace("/", "").toUpperCase() : "BTCUSDT"
+  const [trading, setTrading] = useState<TradingState | null>(null);
+  const [binance, setBinance] = useState<BinanceOverview | null>(null);
+  const [angel, setAngel] = useState<AngelOverview | null>(null);
+  const [loadErrors, setLoadErrors] = useState<{ trading?: string; binance?: string; angel?: string }>({});
+  const [banner, setBanner] = useState<{ kind: "error" | "warning"; text: string } | null>(null);
+  const [selectedExchange, setSelectedExchange] = useState<"binance" | "angelone" | "webhook">(
+    isCryptoSymbol(initialSymbol) ? "binance" : "angelone"
   );
+  const [pendingLive, setPendingLive] = useState<PendingLiveOrder | null>(null);
+  const [busy, setBusy] = useState<string | null>(null); // which action is in flight
+
+  // Binance order pad
+  const [binSymbol, setBinSymbol] = useState("BTCUSDT");
   const [binSide, setBinSide] = useState<"BUY" | "SELL">(initialType);
-  const [binOrderType, setBinOrderType] = useState<string>("MARKET");
-  const [binQty, setBinQty] = useState<number>(0.1);
-  const [binPrice, setBinPrice] = useState<number>(initialEntry || 65890);
-  const [binLeverage, setBinLeverage] = useState<number>(10);
-  const [binStopLoss, setBinStopLoss] = useState<number>(initialStopLoss || 63500);
-  const [binTakeProfit, setBinTakeProfit] = useState<number>(initialTarget || 70500);
-  const [binSubmitting, setBinSubmitting] = useState<boolean>(false);
+  const [binOrderType, setBinOrderType] = useState<"MARKET" | "LIMIT">("MARKET");
+  const [binQty, setBinQty] = useState(0.001);
+  const [binPrice, setBinPrice] = useState(0);
+  const [binLeverage, setBinLeverage] = useState(1);
+  const [binStopLoss, setBinStopLoss] = useState(0);
+  const [binTakeProfit, setBinTakeProfit] = useState(0);
 
-  // Binance Bot State
-  const [binBotActive, setBinBotActive] = useState<boolean>(false);
-  const [binMaxLossUsdt, setBinMaxLossUsdt] = useState<number>(250);
+  // Angel One order pad
+  const [angelSymbol, setAngelSymbol] = useState("");
+  const [angelToken, setAngelToken] = useState("");
+  const [angelExchange, setAngelExchange] = useState("NSE");
+  const [angelSide, setAngelSide] = useState<"BUY" | "SELL">(initialType);
+  const [angelProductType, setAngelProductType] = useState("INTRADAY");
+  const [angelOrderType, setAngelOrderType] = useState<"MARKET" | "LIMIT">("LIMIT");
+  const [angelQty, setAngelQty] = useState(1);
+  const [angelPrice, setAngelPrice] = useState(0);
 
-  // ================= ANGEL ONE STATE =================
-  const [angelSession, setAngelSession] = useState<AngelOneSession | null>(null);
-  const [angelFunds, setAngelFunds] = useState<AngelOneFunds | null>(null);
-  const [angelPositions, setAngelPositions] = useState<AngelOnePosition[]>([]);
-  const [angelOrders, setAngelOrders] = useState<AngelOneOrder[]>([]);
-  const [angelLoading, setAngelLoading] = useState<boolean>(true);
+  // Angel One login
+  const [angelLoginOpen, setAngelLoginOpen] = useState(false);
+  const [angelTotp, setAngelTotp] = useState("");
+  const [angelPin, setAngelPin] = useState("");
 
-  // Angel One Login Modal
-  const [isAngelLoginOpen, setIsAngelLoginOpen] = useState<boolean>(false);
-  const [angelClientCode, setAngelClientCode] = useState<string>("");
-  const [angelApiKey, setAngelApiKey] = useState<string>("");
-  const [angelPassword, setAngelPassword] = useState<string>("••••••••");
-  const [angelTotp, setAngelTotp] = useState<string>("");
-  const [angelIsConnecting, setAngelIsConnecting] = useState<boolean>(false);
+  const [copied, setCopied] = useState<string | null>(null);
+  const bannerRef = useRef<HTMLDivElement>(null);
 
-  // Angel One Execution Pad
-  const [angelSymbol, setAngelSymbol] = useState<string>(
-    initialSymbol && initialSymbol.includes("NIFTY") ? initialSymbol : "NIFTY 24850 CALL"
-  );
-  const [angelExchange, setAngelExchange] = useState<string>("NFO");
-  const [angelType, setAngelType] = useState<"BUY" | "SELL">(initialType);
-  const [angelProductType, setAngelProductType] = useState<string>("INTRADAY");
-  const [angelPriceType, setAngelPriceType] = useState<string>("LIMIT");
-  const [angelQty, setAngelQty] = useState<number>(50);
-  const [angelPrice, setAngelPrice] = useState<number>(initialEntry || 142.5);
-  const [angelStopLoss, setAngelStopLoss] = useState<number>(initialStopLoss || 110.0);
-  const [angelTarget, setAngelTarget] = useState<number>(initialTarget || 190.0);
-  const [angelSubmitting, setAngelSubmitting] = useState<boolean>(false);
-
-  // Webhook copy
-  const [copiedWebhook, setCopiedWebhook] = useState<boolean>(false);
-
-  // Load initial broker data
-  const refreshAllData = async () => {
-    try {
-      // Binance Data
-      setBinLoading(true);
-      const [binStatRes, binPosRes, binOrdRes] = await Promise.all([
-        fetch("/api/binance/status").then((r) => r.json()),
-        fetch("/api/binance/positions").then((r) => r.json()),
-        fetch("/api/binance/orders").then((r) => r.json()),
-      ]);
-      if (binStatRes.success) {
-        setBinSession(binStatRes.session);
-        setBinAccount(binStatRes.account);
-      }
-      if (binPosRes.success) setBinPositions(binPosRes.positions);
-      if (binOrdRes.success) setBinOrders(binOrdRes.orders);
-
-      // Angel One Data
-      setAngelLoading(true);
-      const [angelStatRes, angelFundsRes, angelPosRes, angelOrdRes] = await Promise.all([
-        fetch("/api/angelone/status").then((r) => r.json()),
-        fetch("/api/angelone/funds").then((r) => r.json()),
-        fetch("/api/angelone/positions").then((r) => r.json()),
-        fetch("/api/angelone/orders").then((r) => r.json()),
-      ]);
-      if (angelStatRes.success) setAngelSession(angelStatRes.session);
-      if (angelFundsRes.success) setAngelFunds(angelFundsRes.funds);
-      if (angelPosRes.success) setAngelPositions(angelPosRes.positions);
-      if (angelOrdRes.success) setAngelOrders(angelOrdRes.orders);
-    } catch (err) {
-      console.error("Error refreshing broker data:", err);
-    } finally {
-      setBinLoading(false);
-      setAngelLoading(false);
-    }
-  };
-
+  // Errors and warnings must be seen: bring the banner into view when it appears.
   useEffect(() => {
-    refreshAllData();
+    if (banner) bannerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [banner]);
+
+  const mode = trading?.mode ?? "SIMULATION";
+  const isLive = mode === "LIVE";
+
+  const refreshAll = useCallback(async () => {
+    const [t, b, a] = await Promise.allSettled([
+      api<TradingState>("/api/trading/state"),
+      api<BinanceOverview>("/api/binance/overview"),
+      api<AngelOverview>("/api/angelone/overview"),
+    ]);
+    if (t.status === "fulfilled") setTrading(t.value);
+    if (b.status === "fulfilled") setBinance(b.value);
+    if (a.status === "fulfilled") setAngel(a.value);
+    setLoadErrors({
+      trading: t.status === "rejected" ? errorMessage(t.reason) : undefined,
+      binance: b.status === "rejected" ? errorMessage(b.reason) : undefined,
+      angel: a.status === "rejected" ? errorMessage(a.reason) : undefined,
+    });
   }, []);
 
-  // Update form inputs if props changed
   useEffect(() => {
-    if (initialSymbol) {
-      if (initialSymbol.includes("NIFTY") || initialSymbol.includes("RELIANCE") || initialSymbol.includes("TCS")) {
-        setSelectedExchange("angelone");
-        setAngelSymbol(initialSymbol);
-        if (initialType) setAngelType(initialType);
-        if (initialEntry) setAngelPrice(initialEntry);
-        if (initialStopLoss) setAngelStopLoss(initialStopLoss);
-        if (initialTarget) setAngelTarget(initialTarget);
-      } else {
-        setSelectedExchange("binance");
-        const clean = initialSymbol.replace("/", "").toUpperCase();
-        setBinSymbol(clean.endsWith("USDT") ? clean : clean + "USDT");
-        if (initialType) setBinSide(initialType);
-        if (initialEntry) setBinPrice(initialEntry);
-        if (initialStopLoss) setBinStopLoss(initialStopLoss);
-        if (initialTarget) setBinTakeProfit(initialTarget);
-      }
+    refreshAll();
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") refreshAll();
+    }, 15_000);
+    return () => clearInterval(timer);
+  }, [refreshAll]);
+
+  // Pre-fill the order pads when a signal is sent here from another tab.
+  useEffect(() => {
+    if (!initialSymbol) return;
+    if (isCryptoSymbol(initialSymbol)) {
+      setSelectedExchange("binance");
+      const base = initialSymbol.toUpperCase().split("/")[0].replace(/USDT$/, "");
+      setBinSymbol(`${base}USDT`);
+      setBinSide(initialType);
+      setBinPrice(initialEntry || 0);
+      setBinStopLoss(initialStopLoss || 0);
+      setBinTakeProfit(initialTarget || 0);
+    } else {
+      setSelectedExchange("angelone");
+      const isNse = initialSymbol.toUpperCase().endsWith(".NS");
+      setAngelSymbol(isNse ? initialSymbol.toUpperCase().replace(/\.NS$/, "-EQ") : initialSymbol.toUpperCase());
+      setAngelExchange(isNse ? "NSE" : "NFO");
+      setAngelSide(initialType);
+      setAngelPrice(initialEntry || 0);
     }
   }, [initialSymbol, initialType, initialEntry, initialStopLoss, initialTarget]);
 
-  // ================= BINANCE ACTIONS =================
-  const handleBinanceConnect = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBinIsConnecting(true);
+  const fail = (err: unknown) => setBanner({ kind: "error", text: errorMessage(err) });
+  const succeed = (res: { message: string; warnings?: string[] }) => {
+    onShowToast?.(res.message);
+    setBanner(res.warnings?.length ? { kind: "warning", text: res.warnings.join(" ") } : null);
+  };
+
+  const run = async (key: string, fn: () => Promise<{ message: string; warnings?: string[] } | void>) => {
+    setBusy(key);
     try {
-      const res = await fetch("/api/binance/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          apiKey: binApiKey,
-          secretKey: binSecretKey,
-          network: binNetwork,
-          accountType: binAccountType,
-          executionEnv: executionMode,
-        }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        setBinSession(data.session);
-        setIsBinLoginOpen(false);
-        if (onShowToast) onShowToast(data.message);
-        refreshAllData();
-      } else {
-        alert(data.message || "Failed to connect to Binance.");
-      }
+      const res = await fn();
+      if (res) succeed(res);
     } catch (err) {
-      alert("Error contacting Binance API server.");
+      fail(err);
     } finally {
-      setBinIsConnecting(false);
+      setBusy(null);
+      refreshAll();
     }
   };
 
-  const dispatchBinanceOrder = async () => {
-    setBinSubmitting(true);
-    try {
-      const res = await fetch("/api/binance/place-order", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+  // ---------- Global controls ----------
+
+  const changeMode = (next: TradingMode) => {
+    if (next === mode) return;
+    if (next === "LIVE" && !window.confirm("Switch to LIVE mode?\n\nOrders will use REAL MONEY on Binance mainnet and Angel One.")) return;
+    run("mode", async () => {
+      const state = await api<TradingState>("/api/trading/mode", { body: { mode: next } });
+      setTrading(state);
+      return { message: `Mode switched to ${MODE_META[next].label}` };
+    });
+  };
+
+  const toggleKillSwitch = () => {
+    const activate = !trading?.killSwitch.active;
+    run("kill", async () => {
+      const state = await api<TradingState>("/api/trading/kill-switch", {
+        body: { active: activate, reason: activate ? "Activated from dashboard" : undefined },
+      });
+      setTrading(state);
+      return { message: activate ? "Kill switch ON — new orders blocked" : "Kill switch OFF — trading re-enabled" };
+    });
+  };
+
+  // ---------- Binance ----------
+
+  const submitBinance = (confirmLive: boolean) =>
+    run("bin-order", async () => {
+      setPendingLive(null);
+      return api<OrderResult>("/api/binance/place-order", {
+        body: {
           symbol: binSymbol,
           side: binSide,
           type: binOrderType,
           quantity: binQty,
-          price: binPrice,
+          price: binOrderType === "LIMIT" ? binPrice : undefined,
           leverage: binLeverage,
-          stopLoss: binStopLoss,
-          takeProfit: binTakeProfit,
-          executionEnv: executionMode,
-          strictLive: executionMode === "LIVE",
-        }),
+          stopLoss: binStopLoss || undefined,
+          takeProfit: binTakeProfit || undefined,
+          expectedMode: mode,
+          confirmLive,
+        },
       });
-      const data = await res.json();
-      if (data.success) {
-        if (onShowToast) onShowToast(data.message);
-        refreshAllData();
-      } else {
-        alert(data.message || "Binance order failed.");
-      }
-    } catch (err) {
-      alert("Failed to submit order to Binance.");
-    } finally {
-      setBinSubmitting(false);
-      setShowLiveConfirmModal(false);
-    }
+    });
+
+  const handleBinanceOrder = () => {
+    if (!isLive) return submitBinance(false);
+    setPendingLive({
+      broker: "Binance USDT-M Futures — MAINNET",
+      ticker: binSymbol,
+      action: `${binSide} · ${binLeverage}x`,
+      qty: String(binQty),
+      price: binOrderType === "LIMIT" ? `${num(binPrice, 8)} USDT` : "Market",
+      notional: binOrderType === "LIMIT" ? `≈ ${num(binPrice * binQty)} USDT` : "Market price at execution",
+      run: () => submitBinance(true),
+    });
   };
 
-  const handleBinancePlaceOrder = async () => {
-    if (executionMode === "LIVE") {
-      setPendingActionDetails({
-        broker: "Binance Futures (LIVE PRODUCTION)",
-        ticker: binSymbol,
-        action: `${binSide} (${binLeverage}x Leverage)`,
-        qty: `${binQty} BTC`,
-        price: binPrice,
-        notional: binPrice * binQty,
-      });
-      setPendingLiveAction(() => dispatchBinanceOrder);
-      setShowLiveConfirmModal(true);
-      return;
-    }
-    await dispatchBinanceOrder();
+  const closeBinancePosition = (pos: BinancePosition) => {
+    if (isLive && !window.confirm(`Close ${pos.side} ${pos.size} ${pos.symbol} at market on Binance MAINNET?`)) return;
+    run(`close-${pos.id}`, () => api("/api/binance/close-position", { body: { positionId: pos.id, expectedMode: mode } }));
   };
 
-  const handleBinanceClosePosition = async (posId: string) => {
-    try {
-      const targetPos = binPositions.find((p) => p.id === posId);
-      const res = await fetch("/api/binance/close-position", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          positionId: posId,
-          symbol: targetPos?.symbol,
-          side: targetPos?.side,
-          size: targetPos?.size,
-          executionEnv: executionMode,
-        }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        if (onShowToast) onShowToast(data.message);
-        refreshAllData();
-      }
-    } catch (err) {
-      alert("Failed to close position.");
-    }
+  const closeAllBinance = () => {
+    if (!window.confirm(`Close ALL Binance positions at market${isLive ? " on MAINNET (real money)" : ""}?`)) return;
+    run("bin-close-all", () => api("/api/binance/close-all", { body: { expectedMode: mode } }));
   };
 
-  const handleBinanceCloseAll = async () => {
-    if (!window.confirm("Close ALL Binance Futures positions at market price?")) return;
-    try {
-      const res = await fetch("/api/binance/close-all", { method: "POST" });
-      const data = await res.json();
-      if (data.success) {
-        if (onShowToast) onShowToast(data.message);
-        refreshAllData();
-      }
-    } catch (err) {
-      alert("Failed to close all Binance positions.");
-    }
-  };
+  // ---------- Angel One ----------
 
-  // ================= ANGEL ONE ACTIONS =================
-  const handleAngelConnect = async (e: React.FormEvent) => {
+  const handleAngelLogin = (e: React.FormEvent) => {
     e.preventDefault();
-    setAngelIsConnecting(true);
-    try {
-      const res = await fetch("/api/angelone/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          clientCode: angelClientCode,
-          apiKey: angelApiKey,
-          password: angelPassword,
-          totp: angelTotp,
-          executionEnv: executionMode,
-        }),
+    run("angel-login", async () => {
+      const res = await api<{ message: string }>("/api/angelone/login", {
+        body: { totp: angelTotp, pin: angel?.pinConfigured ? undefined : angelPin },
       });
-      const data = await res.json();
-      if (data.success) {
-        setAngelSession(data.session);
-        setIsAngelLoginOpen(false);
-        if (onShowToast) onShowToast(data.message);
-        refreshAllData();
-      } else {
-        alert(data.message || "Connection failed.");
-      }
-    } catch (err) {
-      alert("Error connecting to Angel One SmartAPI.");
-    } finally {
-      setAngelIsConnecting(false);
-    }
+      setAngelLoginOpen(false);
+      setAngelTotp("");
+      setAngelPin("");
+      return res;
+    });
   };
 
-  const dispatchAngelOrder = async () => {
-    setAngelSubmitting(true);
-    try {
-      const res = await fetch("/api/angelone/place-order", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+  const submitAngel = (confirmLive: boolean) =>
+    run("angel-order", async () => {
+      setPendingLive(null);
+      return api<OrderResult>("/api/angelone/place-order", {
+        body: {
           symbol: angelSymbol,
+          symbolToken: angelToken || undefined,
           exchange: angelExchange,
-          type: angelType,
+          side: angelSide,
           productType: angelProductType,
-          orderType: angelPriceType,
+          orderType: angelOrderType,
           qty: angelQty,
-          price: angelPrice,
-          stopLoss: angelStopLoss,
-          target: angelTarget,
-          executionEnv: executionMode,
-          strictLive: executionMode === "LIVE",
-        }),
+          price: angelPrice || undefined,
+          expectedMode: mode,
+          confirmLive,
+        },
       });
-      const data = await res.json();
-      if (data.success) {
-        if (onShowToast) onShowToast(data.message);
-        refreshAllData();
-      } else {
-        alert(data.message || "Order placement failed.");
-      }
-    } catch (err) {
-      alert("Failed to send order to Angel One SmartAPI.");
-    } finally {
-      setAngelSubmitting(false);
-      setShowLiveConfirmModal(false);
-    }
+    });
+
+  const handleAngelOrder = () => {
+    if (!isLive) return submitAngel(false);
+    setPendingLive({
+      broker: "Angel One SmartAPI — LIVE",
+      ticker: `${angelSymbol} (${angelExchange}, token ${angelToken || "missing"})`,
+      action: `${angelSide} · ${angelProductType}`,
+      qty: String(angelQty),
+      price: angelOrderType === "LIMIT" ? `₹${num(angelPrice)}` : "Market",
+      notional: angelOrderType === "LIMIT" ? `≈ ₹${num(angelPrice * angelQty)}` : "Market price at execution",
+      run: () => submitAngel(true),
+    });
   };
 
-  const handleAngelPlaceOrder = async () => {
-    if (executionMode === "LIVE") {
-      setPendingActionDetails({
-        broker: "Angel One SmartAPI (LIVE PRODUCTION)",
-        ticker: angelSymbol,
-        action: `${angelType} (${angelProductType})`,
-        qty: `${angelQty} Shares/Lots`,
-        price: angelPrice,
-        notional: angelPrice * angelQty,
-      });
-      setPendingLiveAction(() => dispatchAngelOrder);
-      setShowLiveConfirmModal(true);
-      return;
-    }
-    await dispatchAngelOrder();
+  const squareOffAngel = () => {
+    if (!window.confirm(`Square off ALL Angel One positions at market${isLive ? " (LIVE, real money)" : ""}?`)) return;
+    run("angel-squareoff", () => api("/api/angelone/squareoff-all", { body: { expectedMode: mode } }));
   };
 
-  const handleAngelSquareOffAll = async () => {
-    if (!window.confirm("Square off ALL open Angel One positions?")) return;
-    try {
-      const res = await fetch("/api/angelone/squareoff-all", { method: "POST" });
-      const data = await res.json();
-      if (data.success) {
-        if (onShowToast) onShowToast(data.message);
-        refreshAllData();
-      }
-    } catch (err) {
-      alert("Failed to square off positions.");
-    }
+  const copy = (key: string, text: string) => {
+    navigator.clipboard.writeText(text);
+    setCopied(key);
+    setTimeout(() => setCopied(null), 2000);
   };
 
-  // Webhook URL & Payload
-  const webhookUrl = window.location.origin + "/api/crypto/webhook";
-  const webhookPayload = JSON.stringify(
-    {
-      exchange: selectedExchange === "binance" ? "BINANCE" : "BYBIT",
-      ticker: selectedExchange === "binance" ? binSymbol : "BTC/USDT",
-      action: "BUY",
-      quantity: 0.1,
-      price: binPrice,
-      leverage: 10,
-      stopLoss: binStopLoss,
-      takeProfit: binTakeProfit,
-      secret: "SEC_KEY_892019",
-    },
-    null,
-    2
-  );
+  // ---------- Render ----------
 
-  const handleCopyWebhook = () => {
-    navigator.clipboard.writeText(webhookPayload);
-    setCopiedWebhook(true);
-    setTimeout(() => setCopiedWebhook(false), 2000);
-  };
+  const limits = trading?.limits;
+  const killOn = Boolean(trading?.killSwitch.active);
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
-      {/* Exchange Switcher Navigation Banner */}
-      <div className="bg-[#0e121b] border border-gray-800 p-4 rounded-2xl shadow-xl space-y-4">
+      {/* Mode, kill switch and limits */}
+      <div className={`${card} p-4 space-y-4`}>
         <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2">
-              <Globe className="w-5 h-5 text-emerald-400" />
-              <h2 className="text-xl font-black text-white">Multi-Broker & Crypto Exchange Hub</h2>
-              <span className={`border text-[10px] font-black px-2.5 py-0.5 rounded-full flex items-center gap-1 uppercase tracking-wider ${
-                executionMode === "LIVE"
-                  ? "bg-red-500/20 text-red-400 border-red-500/40 animate-pulse"
-                  : executionMode === "TESTNET"
-                  ? "bg-amber-400/20 text-amber-300 border-amber-400/40"
-                  : "bg-emerald-500/20 text-emerald-400 border-emerald-500/40"
-              }`}>
-                <span className={`w-1.5 h-1.5 rounded-full ${
-                  executionMode === "LIVE" ? "bg-red-500" : executionMode === "TESTNET" ? "bg-amber-400" : "bg-emerald-400"
-                }`}></span>
-                {executionMode === "LIVE" ? "LIVE REAL-MONEY MODE" : executionMode === "TESTNET" ? "TESTNET SANDBOX" : "PAPER TRADING SIMULATOR"}
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-xl font-black text-white">Broker Hub</h2>
+              <span className={`border text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider ${MODE_META[mode].badge}`}>
+                {MODE_META[mode].label}
               </span>
+              {killOn && (
+                <span className="border text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase bg-rose-600 text-white border-rose-400">
+                  KILL SWITCH ON
+                </span>
+              )}
             </div>
             <p className="text-xs text-gray-400 mt-0.5">
-              Connect Binance (Futures & Spot), Angel One (Indian Markets), CoinDCX, Bybit, or TradingView Webhook bots.
+              The trading mode is set on the server and applies to every order, including webhooks.
             </p>
           </div>
 
-          {/* Execution Environment Selector Bar */}
-          <div className="flex items-center gap-1 bg-gray-950 border border-gray-800 p-1.5 rounded-xl">
-            <span className="text-[10px] font-bold text-gray-400 uppercase px-2">Mode:</span>
-            
-            <button
-              onClick={() => {
-                setExecutionMode("SIMULATION");
-                if (onShowToast) onShowToast("Switched to Paper Trading Simulator (Zero Capital Risk)");
-              }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                executionMode === "SIMULATION"
-                  ? "bg-emerald-500 text-gray-950 shadow-md shadow-emerald-500/20"
-                  : "text-gray-400 hover:text-white"
-              }`}
-            >
-              <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
-              <span>Paper Trading</span>
-            </button>
-
-            <button
-              onClick={() => {
-                setExecutionMode("TESTNET");
-                if (onShowToast) onShowToast("Switched to Exchange Testnet Sandbox");
-              }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                executionMode === "TESTNET"
-                  ? "bg-amber-400 text-gray-950 shadow-md shadow-amber-400/20"
-                  : "text-gray-400 hover:text-white"
-              }`}
-            >
-              <span className="w-2 h-2 rounded-full bg-amber-400"></span>
-              <span>Testnet Sandbox</span>
-            </button>
-
-            <button
-              onClick={() => {
-                setExecutionMode("LIVE");
-                if (onShowToast) onShowToast("⚠️ LIVE PRODUCTION MODE ENABLED — Real Capital Orders Enabled");
-              }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                executionMode === "LIVE"
-                  ? "bg-red-500 text-white shadow-md shadow-red-500/30 font-black ring-2 ring-red-400/50"
-                  : "text-gray-400 hover:text-red-400"
-              }`}
-            >
-              <span className="w-2 h-2 rounded-full bg-red-400 animate-ping"></span>
-              <span>LIVE Production (Real $)</span>
-            </button>
+          <div className="flex items-center gap-1 bg-gray-950 border border-gray-800 p-1.5 rounded-xl" role="group" aria-label="Trading mode">
+            {(["SIMULATION", "TESTNET", "LIVE"] as TradingMode[]).map((m) => {
+              const disabledReason =
+                m === "LIVE" && !trading?.liveTradingEnabled
+                  ? "Live trading is disabled on the server (LIVE_TRADING_ENABLED=false)"
+                  : m === "TESTNET" && !trading?.brokers.binance.testnetConfigured
+                  ? "Binance testnet keys are not configured on the server"
+                  : undefined;
+              return (
+                <button
+                  key={m}
+                  onClick={() => changeMode(m)}
+                  disabled={Boolean(disabledReason) || busy === "mode" || !trading}
+                  title={disabledReason}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer disabled:cursor-not-allowed disabled:opacity-40 ${
+                    mode === m ? MODE_META[m].active : "text-gray-400 hover:text-white"
+                  }`}
+                >
+                  {m === "SIMULATION" ? "Paper" : m === "TESTNET" ? "Testnet" : "LIVE (real money)"}
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        {/* Exchange Selector Tabs */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-t border-gray-800 pt-4">
+          <div className="flex flex-wrap gap-2 text-[11px] font-mono text-gray-300">
+            {limits && (
+              <>
+                <span className="bg-gray-900 border border-gray-800 px-2.5 py-1 rounded-lg">
+                  Max order: {num(limits.maxOrderNotional.USDT)} USDT · ₹{num(limits.maxOrderNotional.INR)}
+                </span>
+                <span className="bg-gray-900 border border-gray-800 px-2.5 py-1 rounded-lg">
+                  Daily loss stop: {num(limits.maxDailyLoss.USDT)} USDT · ₹{num(limits.maxDailyLoss.INR)}
+                </span>
+                <span className="bg-gray-900 border border-gray-800 px-2.5 py-1 rounded-lg">Max leverage: {limits.maxLeverage}x</span>
+              </>
+            )}
+          </div>
+          <button
+            onClick={toggleKillSwitch}
+            disabled={busy === "kill" || !trading}
+            className={`px-4 py-2 rounded-xl text-xs font-black flex items-center gap-2 cursor-pointer border transition-all ${
+              killOn
+                ? "bg-rose-600 text-white border-rose-400 hover:bg-rose-500"
+                : "bg-gray-900 text-rose-300 border-rose-500/40 hover:bg-rose-500/20"
+            }`}
+          >
+            <Octagon className="w-4 h-4" />
+            {killOn ? "Kill switch ON — click to resume trading" : "Kill switch: block all new orders"}
+          </button>
+        </div>
+
         <div className="flex flex-wrap items-center gap-1.5 bg-gray-900 border border-gray-800 p-1 rounded-xl">
+          {[
+            { id: "binance", label: "Binance Futures", tone: "bg-amber-400 text-gray-950" },
+            { id: "angelone", label: "Angel One (India)", tone: "bg-emerald-500 text-gray-950" },
+            { id: "webhook", label: "Webhooks", tone: "bg-cyan-500 text-gray-950" },
+          ].map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setSelectedExchange(t.id as typeof selectedExchange)}
+              className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                selectedExchange === t.id ? t.tone : "text-gray-300 hover:text-white"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
           <button
-            onClick={() => setSelectedExchange("binance")}
-            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-              selectedExchange === "binance"
-                ? "bg-amber-400 text-gray-950 shadow-md shadow-amber-400/20"
-                : "text-gray-300 hover:text-white"
-            }`}
+            onClick={() => refreshAll()}
+            className="ml-auto p-2 text-gray-400 hover:text-white rounded-lg cursor-pointer flex items-center gap-1 text-xs"
+            title="Refresh"
           >
-            <span className="w-2 h-2 rounded-full bg-amber-500"></span>
-            <span>Binance (Crypto)</span>
-          </button>
-
-          <button
-            onClick={() => setSelectedExchange("angelone")}
-            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-              selectedExchange === "angelone"
-                ? "bg-emerald-500 text-gray-950 shadow-md shadow-emerald-500/20"
-                : "text-gray-300 hover:text-white"
-            }`}
-          >
-            <ShieldCheck className="w-3.5 h-3.5" />
-            <span>Angel One (India F&O)</span>
-          </button>
-
-          <button
-            onClick={() => setSelectedExchange("coindcx")}
-            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-              selectedExchange === "coindcx"
-                ? "bg-blue-500 text-white shadow-md shadow-blue-500/20"
-                : "text-gray-300 hover:text-white"
-            }`}
-          >
-            <span>CoinDCX / WazirX (INR)</span>
-          </button>
-
-          <button
-            onClick={() => setSelectedExchange("bybit")}
-            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-              selectedExchange === "bybit"
-                ? "bg-purple-500 text-white shadow-md shadow-purple-500/20"
-                : "text-gray-300 hover:text-white"
-            }`}
-          >
-            <span>Bybit / OKX</span>
-          </button>
-
-          <button
-            onClick={() => setSelectedExchange("webhook")}
-            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-              selectedExchange === "webhook"
-                ? "bg-cyan-500 text-gray-950 shadow-md shadow-cyan-500/20"
-                : "text-gray-300 hover:text-white"
-            }`}
-          >
-            <Send className="w-3.5 h-3.5" />
-            <span>TradingView Webhook</span>
+            <RefreshCw className="w-3.5 h-3.5" /> Refresh
           </button>
         </div>
       </div>
 
-      {/* ========================================================================= */}
-      {/* 🟡 VIEW 1: BINANCE CRYPTO EXCHANGE (SPOT & USDT-M FUTURES) */}
-      {/* ========================================================================= */}
+      {banner && (
+        <div
+          ref={bannerRef}
+          role="alert"
+          className={`flex items-start gap-3 rounded-2xl p-4 text-xs border ${
+            banner.kind === "error" ? "bg-rose-500/10 border-rose-500/40 text-rose-200" : "bg-amber-500/10 border-amber-500/40 text-amber-200"
+          }`}
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span className="flex-1">{banner.text}</span>
+          <button onClick={() => setBanner(null)} aria-label="Dismiss" className="cursor-pointer opacity-70 hover:opacity-100">
+            <XCircle className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+      {loadErrors.trading && <p className="text-xs text-rose-400">Could not load trading state: {loadErrors.trading}</p>}
+
+      {/* ================= BINANCE ================= */}
       {selectedExchange === "binance" && (
         <div className="space-y-6">
-          {/* Header Bar */}
-          <div className="bg-[#0e121b] border border-gray-800 p-6 rounded-2xl shadow-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4 relative overflow-hidden">
-            <div className="flex items-start gap-4 relative z-10">
-              <div className="p-3 rounded-2xl bg-amber-400 text-gray-950 font-black shadow-lg shadow-amber-400/20">
-                <span className="text-xl font-black">₿</span>
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="text-2xl font-black text-white tracking-tight">
-                    Binance <span className="text-amber-400">USDT-M Futures & Spot API</span>
-                  </h3>
-                  <span className="bg-amber-400/20 text-amber-300 border border-amber-400/30 text-[10px] font-bold px-2.5 py-0.5 rounded-full uppercase flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping"></span>
-                    {binSession?.network === "TESTNET" ? "TESTNET DEMO" : "LIVE MAINNET"}
-                  </span>
-                </div>
-                <p className="text-xs text-gray-400 mt-1">
-                  Execute TradeVisor AI crypto signals with 1-click on Binance. Supports Leverage (1x–50x), Cross/Isolated margin, Market/Limit orders, and automated bot trading.
-                </p>
-              </div>
+          <div className={`${card} p-6 flex flex-col md:flex-row md:items-center justify-between gap-4`}>
+            <div>
+              <h3 className="text-2xl font-black text-white">
+                Binance <span className="text-amber-400">USDT-M Futures</span>
+              </h3>
+              <p className="text-xs text-gray-400 mt-1">
+                {binance?.source === "paper"
+                  ? "Paper book: fills use real Binance mark prices; no order reaches Binance."
+                  : binance?.network === "TESTNET"
+                  ? "Connected to the Binance futures TESTNET with testnet keys."
+                  : "Connected to Binance MAINNET. Orders use real money."}
+              </p>
             </div>
-
-            <div className="flex flex-wrap items-center gap-3 relative z-10">
-              <button
-                onClick={() => setIsBinLoginOpen(true)}
-                className="bg-amber-400 hover:bg-amber-300 text-gray-950 font-bold px-4 py-2.5 rounded-xl text-xs transition-all shadow-md shadow-amber-400/20 flex items-center gap-2 cursor-pointer"
-              >
-                <Key className="w-4 h-4" />
-                <span>{binSession?.isConnected ? "API Keys & Network" : "Connect Binance"}</span>
-              </button>
+            <div className="flex flex-wrap gap-2 text-[11px] font-mono">
+              <span className={`px-2.5 py-1 rounded-lg border ${trading?.brokers.binance.mainnetConfigured ? "text-emerald-300 border-emerald-500/40" : "text-gray-500 border-gray-700"}`}>
+                Mainnet keys {trading?.brokers.binance.mainnetConfigured ? "configured" : "not set"}
+              </span>
+              <span className={`px-2.5 py-1 rounded-lg border ${trading?.brokers.binance.testnetConfigured ? "text-emerald-300 border-emerald-500/40" : "text-gray-500 border-gray-700"}`}>
+                Testnet keys {trading?.brokers.binance.testnetConfigured ? "configured" : "not set"}
+              </span>
             </div>
           </div>
 
-          {/* Binance Account Balances & Margins Summary */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-            <div className="bg-[#0e121b] border border-gray-800 p-4 rounded-xl">
-              <span className="text-gray-400 text-[11px] block font-sans">Total Wallet Balance</span>
-              <strong className="text-xl font-black text-white font-mono">
-                ${binAccount?.totalWalletBalance.toLocaleString() || "0"} USDT
-              </strong>
-              <span className="text-[10px] text-gray-400 block mt-0.5 font-mono">Total Assets</span>
+          {loadErrors.binance ? (
+            <div className="bg-rose-500/10 border border-rose-500/40 text-rose-200 text-xs rounded-2xl p-4">
+              Could not load Binance data: {loadErrors.binance}
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <Stat label="Wallet balance" value={`${num(binance?.account.totalWalletBalance)} USDT`} />
+              <Stat label="Available margin" value={`${num(binance?.account.availableBalance)} USDT`} tone="text-emerald-400" />
+              <Stat
+                label="Unrealized PnL"
+                value={`${signed(binance?.account.totalUnrealizedPnl ?? 0)} USDT`}
+                tone={pnlClass(binance?.account.totalUnrealizedPnl ?? 0)}
+              />
+              <Stat label="Margin ratio" value={`${num(binance?.account.marginRatio)}%`} tone="text-blue-400" />
+            </div>
+          )}
+
+          {/* Order pad */}
+          <div className={`${card} p-6 space-y-5`}>
+            <div className="flex items-center gap-2 border-b border-gray-800 pb-3">
+              <Zap className="w-5 h-5 text-amber-400" />
+              <h3 className="text-lg font-black text-white">New Binance order</h3>
             </div>
 
-            <div className="bg-[#0e121b] border border-gray-800 p-4 rounded-xl">
-              <span className="text-gray-400 text-[11px] block font-sans">Available Margin</span>
-              <strong className="text-xl font-black text-emerald-400 font-mono">
-                ${binAccount?.availableBalance.toLocaleString() || "0"} USDT
-              </strong>
-              <span className="text-[10px] text-emerald-400/80 block mt-0.5 font-mono">Ready to Trade</span>
-            </div>
-
-            <div className="bg-[#0e121b] border border-gray-800 p-4 rounded-xl">
-              <span className="text-gray-400 text-[11px] block font-sans">Unrealized PnL</span>
-              <strong className="text-xl font-black text-emerald-400 font-mono">
-                +${binAccount?.totalUnrealizedPnl.toFixed(2) || "0"} USDT
-              </strong>
-              <span className="text-[10px] text-emerald-400/80 block mt-0.5 font-mono">Open Futures Profit</span>
-            </div>
-
-            <div className="bg-[#0e121b] border border-gray-800 p-4 rounded-xl">
-              <span className="text-gray-400 text-[11px] block font-sans">Margin Ratio</span>
-              <strong className="text-xl font-black text-blue-400 font-mono">
-                {binAccount?.marginRatio}%
-              </strong>
-              <span className="text-[10px] text-blue-400/80 block mt-0.5 font-mono">Safe (&lt; 50%)</span>
-            </div>
-
-            <div className="bg-[#0e121b] border border-gray-800 p-4 rounded-xl col-span-2 sm:col-span-1">
-              <span className="text-gray-400 text-[11px] block font-sans">Permissions Enabled</span>
-              <div className="flex flex-wrap items-center gap-1 mt-1 font-mono text-[10px]">
-                {binSession?.permissions.map((p) => (
-                  <span key={p} className="bg-amber-400/20 text-amber-300 font-bold px-1.5 py-0.5 rounded">
-                    {p}
-                  </span>
+            <div>
+              <label className="text-gray-400 text-xs block mb-1.5">Pair</label>
+              <div className="flex flex-wrap items-center gap-2">
+                {["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "DOGEUSDT"].map((pair) => (
+                  <button
+                    key={pair}
+                    onClick={() => setBinSymbol(pair)}
+                    className={`px-3 py-1.5 rounded-xl font-mono text-xs font-bold cursor-pointer border ${
+                      binSymbol === pair ? "bg-amber-400 text-gray-950 border-amber-300" : "bg-gray-900 text-gray-300 border-gray-800 hover:bg-gray-800"
+                    }`}
+                  >
+                    {pair.replace("USDT", "/USDT")}
+                  </button>
                 ))}
+                <input
+                  aria-label="Custom pair"
+                  value={binSymbol}
+                  onChange={(e) => setBinSymbol(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
+                  className="w-32 bg-gray-900 border border-gray-700 rounded-xl px-3 py-1.5 text-white text-xs font-mono font-bold focus:outline-none focus:border-amber-400"
+                />
               </div>
             </div>
-          </div>
 
-          {/* Binance 1-Click Execution Pad & Auto-Trader Bot */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* 1-Click Order Pad */}
-            <div className="lg:col-span-2 bg-[#0e121b] border border-gray-800 p-6 rounded-2xl shadow-xl space-y-5">
-              <div className="flex items-center justify-between border-b border-gray-800 pb-3">
-                <div className="flex items-center gap-2">
-                  <Zap className="w-5 h-5 text-amber-400" />
-                  <h3 className="text-lg font-black text-white">Binance 1-Click Smart Order Execution Pad</h3>
-                </div>
-                <span className="text-xs font-mono text-amber-400 bg-amber-950/60 border border-amber-500/30 px-3 py-1 rounded-full flex items-center gap-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping"></span>
-                  BINANCE API READY
-                </span>
+            <Toggle options={SIDE_OPTIONS} value={binSide} onChange={(v) => setBinSide(v as "BUY" | "SELL")} />
+
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-gray-400 text-xs">Leverage</label>
+                <span className="text-amber-400 font-bold font-mono text-xs">{binLeverage}x</span>
               </div>
-
-              {/* Quick Crypto Ticker Selectors */}
-              <div>
-                <label className="text-gray-400 text-xs block mb-1.5 font-sans">Select Crypto Futures Pair</label>
-                <div className="flex flex-wrap items-center gap-2">
-                  {[
-                    { pair: "BTCUSDT", label: "BTC/USDT", p: 65890 },
-                    { pair: "ETHUSDT", label: "ETH/USDT", p: 3485 },
-                    { pair: "SOLUSDT", label: "SOL/USDT", p: 149.8 },
-                    { pair: "BNBUSDT", label: "BNB/USDT", p: 585 },
-                    { pair: "XRPUSDT", label: "XRP/USDT", p: 0.58 },
-                    { pair: "DOGEUSDT", label: "DOGE/USDT", p: 0.125 },
-                    { pair: "AVAXUSDT", label: "AVAX/USDT", p: 28.5 },
-                  ].map((item) => (
-                    <button
-                      key={item.pair}
-                      onClick={() => {
-                        setBinSymbol(item.pair);
-                        setBinPrice(item.p);
-                      }}
-                      className={`px-3 py-1.5 rounded-xl font-mono text-xs font-bold transition-all cursor-pointer border ${
-                        binSymbol === item.pair
-                          ? "bg-amber-400 text-gray-950 border-amber-300 shadow-md shadow-amber-400/20"
-                          : "bg-gray-900 text-gray-300 border-gray-800 hover:bg-gray-800"
-                      }`}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* BUY (LONG) / SELL (SHORT) Toggle */}
-              <div className="grid grid-cols-2 gap-3 text-xs font-mono">
-                <button
-                  onClick={() => setBinSide("BUY")}
-                  className={`py-3 rounded-xl font-black transition-all cursor-pointer flex items-center justify-center gap-2 text-sm ${
-                    binSide === "BUY"
-                      ? "bg-emerald-500 text-gray-950 shadow-lg shadow-emerald-500/25"
-                      : "bg-gray-900 text-gray-400 hover:text-white"
-                  }`}
-                >
-                  <TrendingUp className="w-5 h-5 stroke-[2.5]" />
-                  <span>BUY / LONG</span>
-                </button>
-                <button
-                  onClick={() => setBinSide("SELL")}
-                  className={`py-3 rounded-xl font-black transition-all cursor-pointer flex items-center justify-center gap-2 text-sm ${
-                    binSide === "SELL"
-                      ? "bg-rose-500 text-white shadow-lg shadow-rose-500/25"
-                      : "bg-gray-900 text-gray-400 hover:text-white"
-                  }`}
-                >
-                  <TrendingDown className="w-5 h-5 stroke-[2.5]" />
-                  <span>SELL / SHORT</span>
-                </button>
-              </div>
-
-              {/* Leverage Selector */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-gray-400 text-xs font-sans">Futures Leverage Multiplier</label>
-                  <span className="text-amber-400 font-bold font-mono text-xs">{binLeverage}x Cross Margin</span>
-                </div>
-                <div className="grid grid-cols-6 gap-2 font-mono text-xs">
-                  {[1, 5, 10, 20, 25, 50].map((lev) => (
+              <div className="grid grid-cols-6 gap-2 font-mono text-xs">
+                {[1, 2, 3, 5, 10, 20].map((lev) => {
+                  const overLimit = Boolean(limits && lev > limits.maxLeverage);
+                  return (
                     <button
                       key={lev}
                       onClick={() => setBinLeverage(lev)}
-                      className={`py-2 rounded-xl font-bold transition-all cursor-pointer border ${
-                        binLeverage === lev
-                          ? "bg-amber-400 text-gray-950 border-amber-300 font-black"
-                          : "bg-gray-900 text-gray-300 border-gray-800 hover:bg-gray-800"
+                      disabled={overLimit}
+                      title={overLimit ? `Above your MAX_LEVERAGE (${limits?.maxLeverage}x)` : undefined}
+                      className={`py-2 rounded-xl font-bold cursor-pointer border disabled:opacity-30 disabled:cursor-not-allowed ${
+                        binLeverage === lev ? "bg-amber-400 text-gray-950 border-amber-300" : "bg-gray-900 text-gray-300 border-gray-800 hover:bg-gray-800"
                       }`}
                     >
                       {lev}x
                     </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Quantity, Order Type, Price */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs font-mono">
-                <div>
-                  <label className="text-gray-400 block mb-1 font-sans">Position Size / Qty</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={binQty}
-                    onChange={(e) => setBinQty(Number(e.target.value))}
-                    className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3.5 py-2.5 text-white font-bold focus:outline-none focus:border-amber-400"
-                  />
-                  <div className="flex items-center gap-1 mt-1.5">
-                    {[0.05, 0.1, 0.25, 0.5, 1.0].map((q) => (
-                      <button
-                        key={q}
-                        onClick={() => setBinQty(q)}
-                        className="px-2 py-0.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded text-[10px] font-mono cursor-pointer"
-                      >
-                        {q}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <label className="text-gray-400 block mb-1 font-sans">Order Type</label>
-                  <select
-                    value={binOrderType}
-                    onChange={(e) => setBinOrderType(e.target.value)}
-                    className="w-full bg-gray-900 border border-gray-700 text-white font-bold rounded-xl px-3.5 py-2.5 focus:outline-none focus:border-amber-400"
-                  >
-                    <option value="MARKET">MARKET (Instant Fill)</option>
-                    <option value="LIMIT">LIMIT (Maker Order)</option>
-                    <option value="STOP_MARKET">STOP MARKET</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="text-gray-400 block mb-1 font-sans">Price ($ USDT)</label>
-                  <input
-                    type="number"
-                    value={binPrice}
-                    onChange={(e) => setBinPrice(Number(e.target.value))}
-                    className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3.5 py-2.5 text-white font-bold focus:outline-none focus:border-amber-400"
-                  />
-                </div>
-              </div>
-
-              {/* Stop Loss & Take Profit Triggers */}
-              <div className="grid grid-cols-2 gap-4 text-xs font-mono">
-                <div>
-                  <label className="text-rose-400 block mb-1 font-sans">Stop Loss Protection ($)</label>
-                  <input
-                    type="number"
-                    value={binStopLoss}
-                    onChange={(e) => setBinStopLoss(Number(e.target.value))}
-                    className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3.5 py-2 text-rose-400 font-bold focus:outline-none focus:border-rose-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-emerald-400 block mb-1 font-sans">Take Profit Target ($)</label>
-                  <input
-                    type="number"
-                    value={binTakeProfit}
-                    onChange={(e) => setBinTakeProfit(Number(e.target.value))}
-                    className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3.5 py-2 text-emerald-400 font-bold focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
-              </div>
-
-              {/* Execute Button */}
-              <button
-                onClick={handleBinancePlaceOrder}
-                disabled={binSubmitting}
-                className={`w-full py-4 rounded-xl text-sm font-black transition-all cursor-pointer shadow-2xl flex items-center justify-center gap-2 ${
-                  binSide === "BUY"
-                    ? "bg-emerald-500 hover:bg-emerald-400 text-gray-950 shadow-emerald-500/25"
-                    : "bg-rose-500 hover:bg-rose-400 text-white shadow-rose-500/25"
-                }`}
-              >
-                {binSubmitting ? (
-                  <RefreshCw className="w-5 h-5 animate-spin" />
-                ) : (
-                  <Zap className="w-5 h-5 fill-current" />
-                )}
-                <span>
-                  {binSubmitting
-                    ? "Transmitting Order to Binance..."
-                    : `EXECUTE ${binSide} ORDER ON BINANCE (${binQty} ${binSymbol})`}
-                </span>
-              </button>
-            </div>
-
-            {/* Binance Auto-Trader Bot & Info */}
-            <div className="space-y-6">
-              <div className="bg-[#0e121b] border border-gray-800 p-5 rounded-2xl shadow-xl space-y-4">
-                <div className="flex items-center justify-between border-b border-gray-800 pb-3">
-                  <div className="flex items-center gap-2">
-                    <Sparkles className="w-5 h-5 text-amber-400" />
-                    <h3 className="text-sm font-bold text-white">Binance Automated Trading Bot</h3>
-                  </div>
-                  <button
-                    onClick={() => setBinBotActive(!binBotActive)}
-                    className={`px-3 py-1 rounded-full text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                      binBotActive
-                        ? "bg-amber-400 text-gray-950 shadow-md shadow-amber-400/20"
-                        : "bg-gray-800 text-gray-400"
-                    }`}
-                  >
-                    {binBotActive ? <Play className="w-3 h-3 fill-current" /> : <Square className="w-3 h-3" />}
-                    {binBotActive ? "BOT RUNNING" : "BOT IDLE"}
-                  </button>
-                </div>
-
-                <p className="text-xs text-gray-400 leading-relaxed">
-                  Automatically listens to TradeVisor AI crypto signals and transmits market entries directly to Binance Futures API with custom risk boundaries.
-                </p>
-
-                <div className="space-y-3 font-mono text-xs">
-                  <div className="bg-gray-900 border border-gray-800 p-3 rounded-xl flex items-center justify-between">
-                    <span className="text-gray-400">Max Loss Boundary ($):</span>
-                    <input
-                      type="number"
-                      value={binMaxLossUsdt}
-                      onChange={(e) => setBinMaxLossUsdt(Number(e.target.value))}
-                      className="w-24 bg-gray-950 border border-gray-700 rounded px-2 py-1 text-right text-rose-400 font-bold focus:outline-none"
-                    />
-                  </div>
-
-                  <div className="bg-gray-900 border border-gray-800 p-3 rounded-xl flex items-center justify-between">
-                    <span className="text-gray-400">Default Leverage:</span>
-                    <span className="text-amber-400 font-bold">10x Cross</span>
-                  </div>
-
-                  <div className="bg-gray-900 border border-gray-800 p-3 rounded-xl flex items-center justify-between">
-                    <span className="text-gray-400">Min Win Rate Trigger:</span>
-                    <span className="text-emerald-400 font-bold">&gt; 85% Confidence</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Binance Quick Tips */}
-              <div className="bg-[#0e121b] border border-gray-800 p-5 rounded-2xl shadow-xl space-y-3 text-xs">
-                <h4 className="font-bold text-white flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-amber-400" />
-                  Binance API Security Checklist
-                </h4>
-                <ul className="space-y-2 text-gray-400 list-disc list-inside text-[11px]">
-                  <li>Enable <strong>"Enable Spot & Margin Trading"</strong> and <strong>"Enable Futures"</strong> in Binance API Management.</li>
-                  <li>Do <strong>NOT</strong> enable "Enable Withdrawals" (never required for trading).</li>
-                  <li>You can test with <strong>Binance Testnet</strong> risk-free before switching to live mainnet.</li>
-                </ul>
+                  );
+                })}
               </div>
             </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs font-mono">
+              <div>
+                <label className="text-gray-400 block mb-1">Quantity ({binSymbol.replace("USDT", "")})</label>
+                <input type="number" min={0} step="any" aria-label="Binance quantity" value={binQty} onChange={(e) => setBinQty(Number(e.target.value))} className={input} />
+              </div>
+              <div>
+                <label className="text-gray-400 block mb-1">Order type</label>
+                <select aria-label="Binance order type" value={binOrderType} onChange={(e) => setBinOrderType(e.target.value as "MARKET" | "LIMIT")} className={input}>
+                  <option value="MARKET">MARKET</option>
+                  <option value="LIMIT">LIMIT</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-gray-400 block mb-1">Limit price (USDT)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  aria-label="Binance limit price"
+                  value={binPrice}
+                  disabled={binOrderType !== "LIMIT"}
+                  onChange={(e) => setBinPrice(Number(e.target.value))}
+                  className={input}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4 text-xs font-mono">
+              <div>
+                <label className="text-rose-400 block mb-1">Stop loss (USDT)</label>
+                <input type="number" min={0} step="any" aria-label="Binance stop loss" value={binStopLoss} onChange={(e) => setBinStopLoss(Number(e.target.value))} className={input} />
+              </div>
+              <div>
+                <label className="text-emerald-400 block mb-1">Take profit (USDT)</label>
+                <input type="number" min={0} step="any" aria-label="Binance take profit" value={binTakeProfit} onChange={(e) => setBinTakeProfit(Number(e.target.value))} className={input} />
+              </div>
+              <p className="col-span-2 text-[11px] text-amber-300/90 font-sans">
+                Stop loss and take profit are not sent to Binance yet. In Testnet/Live mode, set them on Binance yourself.
+              </p>
+            </div>
+
+            <button
+              onClick={handleBinanceOrder}
+              disabled={busy === "bin-order" || killOn || !trading}
+              className={`w-full py-4 rounded-xl text-sm font-black cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed ${
+                binSide === "BUY" ? "bg-emerald-500 hover:bg-emerald-400 text-gray-950" : "bg-rose-500 hover:bg-rose-400 text-white"
+              }`}
+            >
+              {busy === "bin-order" ? <RefreshCw className="w-5 h-5 animate-spin" /> : <Zap className="w-5 h-5" />}
+              {killOn
+                ? "Kill switch is ON"
+                : `${binSide} ${binQty} ${binSymbol} — ${isLive ? "LIVE" : mode === "TESTNET" ? "TESTNET" : "PAPER"}`}
+            </button>
           </div>
 
-          {/* Active Binance Futures Positions Table */}
-          <div className="bg-[#0e121b] border border-gray-800 p-6 rounded-2xl shadow-xl space-y-4">
+          {/* Positions */}
+          <div className={`${card} p-6 space-y-4`}>
             <div className="flex flex-wrap items-center justify-between border-b border-gray-800 pb-3 gap-2">
-              <div className="flex items-center gap-2">
+              <h3 className="text-lg font-black text-white flex items-center gap-2">
                 <Layers className="w-5 h-5 text-amber-400" />
-                <h3 className="text-lg font-black text-white">Live Open Positions on Binance Futures</h3>
-              </div>
-
-              <div className="flex items-center gap-3">
-                <button
-                  onClick={refreshAllData}
-                  className="p-2 bg-gray-900 hover:bg-gray-800 text-gray-300 rounded-xl text-xs transition-all cursor-pointer flex items-center gap-1 font-mono"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>Refresh</span>
-                </button>
-
-                <button
-                  onClick={handleBinanceCloseAll}
-                  className="bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1"
-                >
-                  <XCircle className="w-3.5 h-3.5" />
-                  <span>Close All Positions</span>
-                </button>
-              </div>
+                Open positions {binance?.source === "paper" && <span className="text-xs text-gray-400 font-normal">(paper)</span>}
+              </h3>
+              <button
+                onClick={closeAllBinance}
+                disabled={busy === "bin-close-all" || !binance?.positions.length}
+                className="bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer flex items-center gap-1 disabled:opacity-40"
+              >
+                <XCircle className="w-3.5 h-3.5" /> Close all
+              </button>
             </div>
-
-            {binPositions.length === 0 ? (
-              <div className="text-center py-8 text-gray-500 font-mono text-xs">
-                No open positions on Binance Futures currently.
-              </div>
+            {!binance?.positions.length ? (
+              <p className="text-center py-8 text-gray-500 font-mono text-xs">No open positions.</p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left font-mono text-xs text-gray-300">
                   <thead>
-                    <tr className="border-b border-gray-800 text-gray-400 uppercase text-[10px] font-sans">
+                    <tr className="border-b border-gray-800 text-gray-400 uppercase text-[10px]">
                       <th className="py-2.5 px-3">Contract</th>
                       <th className="py-2.5 px-3">Side</th>
                       <th className="py-2.5 px-3">Size</th>
-                      <th className="py-2.5 px-3">Entry Price</th>
-                      <th className="py-2.5 px-3">Mark Price</th>
-                      <th className="py-2.5 px-3">Liq. Price</th>
+                      <th className="py-2.5 px-3">Entry</th>
+                      <th className="py-2.5 px-3">Mark</th>
+                      <th className="py-2.5 px-3">Liq.</th>
                       <th className="py-2.5 px-3">Margin</th>
                       <th className="py-2.5 px-3">Unrealized PnL</th>
                       <th className="py-2.5 px-3 text-right">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-800/60">
-                    {binPositions.map((pos) => {
-                      const isPos = pos.pnl >= 0;
-                      return (
-                        <tr key={pos.id} className="hover:bg-gray-900/50 transition-all">
-                          <td className="py-3 px-3 font-bold text-white flex items-center gap-2">
-                            <span>{pos.pair}</span>
-                            <span className="bg-gray-800 text-amber-300 text-[10px] px-1.5 py-0.5 rounded">
-                              {pos.leverage}x
-                            </span>
-                          </td>
-                          <td className="py-3 px-3">
-                            <span
-                              className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                pos.side === "LONG"
-                                  ? "bg-emerald-500/20 text-emerald-400"
-                                  : "bg-rose-500/20 text-rose-400"
-                              }`}
-                            >
-                              {pos.side}
-                            </span>
-                          </td>
-                          <td className="py-3 px-3 font-bold text-white">{pos.size}</td>
-                          <td className="py-3 px-3">${pos.entryPrice.toLocaleString()}</td>
-                          <td className="py-3 px-3 font-bold text-white">${pos.markPrice.toLocaleString()}</td>
-                          <td className="py-3 px-3 text-rose-400">${pos.liqPrice.toLocaleString()}</td>
-                          <td className="py-3 px-3">${pos.margin.toFixed(2)} USDT</td>
-                          <td className={`py-3 px-3 font-bold ${isPos ? "text-emerald-400" : "text-rose-400"}`}>
-                            {isPos ? "+" : ""}${pos.pnl.toFixed(2)} ({isPos ? "+" : ""}{pos.pnlPercent.toFixed(2)}%)
-                          </td>
-                          <td className="py-3 px-3 text-right">
-                            <button
-                              onClick={() => handleBinanceClosePosition(pos.id)}
-                              className="px-2.5 py-1 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/40 rounded text-[11px] font-bold transition-all cursor-pointer"
-                            >
-                              Market Close
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
+                    {binance.positions.map((pos) => (
+                      <tr key={pos.id}>
+                        <td className="py-3 px-3 font-bold text-white">
+                          {pos.pair} <span className="bg-gray-800 text-amber-300 text-[10px] px-1.5 py-0.5 rounded">{pos.leverage}x</span>
+                        </td>
+                        <td className="py-3 px-3">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${pos.side === "LONG" ? "bg-emerald-500/20 text-emerald-400" : "bg-rose-500/20 text-rose-400"}`}>
+                            {pos.side}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 font-bold text-white">{pos.size}</td>
+                        <td className="py-3 px-3">{num(pos.entryPrice, 6)}</td>
+                        <td className="py-3 px-3 font-bold text-white">{num(pos.markPrice, 6)}</td>
+                        <td className="py-3 px-3 text-rose-400">{pos.liqPrice ? num(pos.liqPrice, 6) : "—"}</td>
+                        <td className="py-3 px-3">{num(pos.margin)} USDT</td>
+                        <td className={`py-3 px-3 font-bold ${pnlClass(pos.pnl)}`}>
+                          {signed(pos.pnl)} ({signed(pos.pnlPercent)}%)
+                        </td>
+                        <td className="py-3 px-3 text-right">
+                          <button
+                            onClick={() => closeBinancePosition(pos)}
+                            disabled={busy === `close-${pos.id}`}
+                            className="px-2.5 py-1 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/40 rounded text-[11px] font-bold cursor-pointer disabled:opacity-40"
+                          >
+                            Market close
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>
             )}
           </div>
 
-          {/* Binance Orders History */}
-          <div className="bg-[#0e121b] border border-gray-800 p-6 rounded-2xl shadow-xl space-y-4">
+          {/* Orders */}
+          <div className={`${card} p-6 space-y-4`}>
             <div className="flex items-center justify-between border-b border-gray-800 pb-3">
               <h3 className="text-lg font-black text-white flex items-center gap-2">
-                <CheckCircle2 className="w-5 h-5 text-amber-400" />
-                Binance Order Execution Audit Log
+                <CheckCircle2 className="w-5 h-5 text-amber-400" /> Orders placed through TradeVisor
               </h3>
-              <span className="text-xs font-mono text-gray-400">Futures REST API History</span>
+              <span className="text-[11px] font-mono text-gray-500">This mode, since the server started</span>
             </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left font-mono text-xs text-gray-300">
-                <thead>
-                  <tr className="border-b border-gray-800 text-gray-400 uppercase text-[10px] font-sans">
-                    <th className="py-2.5 px-3">Order ID</th>
-                    <th className="py-2.5 px-3">Symbol</th>
-                    <th className="py-2.5 px-3">Side</th>
-                    <th className="py-2.5 px-3">Type</th>
-                    <th className="py-2.5 px-3">Qty</th>
-                    <th className="py-2.5 px-3">Price</th>
-                    <th className="py-2.5 px-3">Status</th>
-                    <th className="py-2.5 px-3">Time</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-800/60">
-                  {binOrders.map((ord) => (
-                    <tr key={ord.orderId} className="hover:bg-gray-900/50 transition-all">
-                      <td className="py-2.5 px-3 text-gray-400 font-mono">{ord.orderId}</td>
-                      <td className="py-2.5 px-3 font-bold text-white">{ord.symbol}</td>
-                      <td className="py-2.5 px-3">
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                            ord.side === "BUY"
-                              ? "bg-emerald-500/20 text-emerald-400"
-                              : "bg-rose-500/20 text-rose-400"
-                          }`}
-                        >
-                          {ord.side}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3 text-gray-400">{ord.type}</td>
-                      <td className="py-2.5 px-3 font-bold text-white">{ord.origQty}</td>
-                      <td className="py-2.5 px-3">${ord.price.toLocaleString()}</td>
-                      <td className="py-2.5 px-3">
-                        <span className="bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-2 py-0.5 rounded text-[10px] font-bold">
-                          {ord.status}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3 text-gray-400">{ord.time}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* 🇮🇳 VIEW 2: ANGEL ONE BROKER (INDIAN EQUITIES & NFO OPTIONS) */}
-      {/* ========================================================================= */}
-      {selectedExchange === "angelone" && (
-        <div className="space-y-6">
-          <div className="bg-[#0e121b] border border-gray-800 p-6 rounded-2xl shadow-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4 relative overflow-hidden">
-            <div className="flex items-start gap-4 relative z-10">
-              <div className="p-3 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-700 text-gray-950 font-black shadow-lg shadow-emerald-500/20">
-                <ShieldCheck className="w-7 h-7 stroke-[2.5]" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="text-2xl font-black text-white tracking-tight">
-                    Angel One <span className="text-emerald-400">SmartAPI Broker Hub</span>
-                  </h3>
-                  <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold px-2.5 py-0.5 rounded-full uppercase flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
-                    LIVE CONNECTOR
-                  </span>
-                </div>
-                <p className="text-xs text-gray-400 mt-1">
-                  Connect your Angel One trading account to execute TradeVisor AI signals in 1 click, monitor live positions, track margins, and enable automated webhook trading.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3 relative z-10">
-              <div className="bg-gray-900 border border-gray-800 px-3.5 py-2 rounded-xl text-xs font-mono">
-                <span className="text-gray-400 block text-[10px] uppercase font-sans">Client Code</span>
-                <span className="text-emerald-400 font-bold flex items-center gap-1.5">
-                  <UserCheck className="w-3.5 h-3.5" />
-                  {angelSession?.clientCode || "NOT CONNECTED"}
-                </span>
-              </div>
-
-              <button
-                onClick={() => setIsAngelLoginOpen(true)}
-                className="bg-emerald-500 hover:bg-emerald-400 text-gray-950 font-bold px-4 py-2.5 rounded-xl text-xs transition-all shadow-md shadow-emerald-500/20 flex items-center gap-2 cursor-pointer"
-              >
-                <Key className="w-4 h-4" />
-                <span>{angelSession?.isConnected ? "API Credentials" : "Connect Angel One"}</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Account Funds & Margins Summary */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-            <div className="bg-[#0e121b] border border-gray-800 p-4 rounded-xl">
-              <span className="text-gray-400 text-[11px] block font-sans">Available Cash</span>
-              <strong className="text-xl font-black text-white font-mono">
-                ₹{angelFunds?.availableCash.toLocaleString() || "0"}
-              </strong>
-              <span className="text-[10px] text-gray-400 block mt-0.5 font-mono">Free Collateral</span>
-            </div>
-
-            <div className="bg-[#0e121b] border border-gray-800 p-4 rounded-xl">
-              <span className="text-gray-400 text-[11px] block font-sans">Used Margin</span>
-              <strong className="text-xl font-black text-amber-400 font-mono">
-                ₹{angelFunds?.usedMargin.toLocaleString() || "0"}
-              </strong>
-              <span className="text-[10px] text-amber-400/80 block mt-0.5 font-mono">Active Exposure</span>
-            </div>
-
-            <div className="bg-[#0e121b] border border-gray-800 p-4 rounded-xl">
-              <span className="text-gray-400 text-[11px] block font-sans">Pledged Collateral</span>
-              <strong className="text-xl font-black text-blue-400 font-mono">
-                ₹{angelFunds?.collateralMargin.toLocaleString() || "0"}
-              </strong>
-              <span className="text-[10px] text-blue-400/80 block mt-0.5 font-mono">Mutual Funds / Stocks</span>
-            </div>
-
-            <div className="bg-[#0e121b] border border-gray-800 p-4 rounded-xl">
-              <span className="text-gray-400 text-[11px] block font-sans">Today's Realized P&L</span>
-              <strong className="text-xl font-black text-emerald-400 font-mono">
-                +₹{angelFunds?.todaysPnl.toLocaleString() || "0"}
-              </strong>
-              <span className="text-[10px] text-emerald-400/80 block mt-0.5 font-mono">Closed Profits</span>
-            </div>
-
-            <div className="bg-[#0e121b] border border-gray-800 p-4 rounded-xl col-span-2 sm:col-span-1">
-              <span className="text-gray-400 text-[11px] block font-sans">Exchanges Enabled</span>
-              <div className="flex flex-wrap items-center gap-1 mt-1 font-mono text-[10px]">
-                {angelSession?.exchanges.map((ex) => (
-                  <span key={ex} className="bg-emerald-500/20 text-emerald-300 font-bold px-1.5 py-0.5 rounded">
-                    {ex}
-                  </span>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* 1-Click Order Pad for Angel One */}
-          <div className="bg-[#0e121b] border border-gray-800 p-6 rounded-2xl shadow-xl space-y-5">
-            <div className="flex items-center justify-between border-b border-gray-800 pb-3">
-              <div className="flex items-center gap-2">
-                <Zap className="w-5 h-5 text-emerald-400" />
-                <h3 className="text-lg font-black text-white">Angel One 1-Click Smart Order Execution Pad</h3>
-              </div>
-              <span className="text-xs font-mono text-emerald-400 bg-emerald-950/60 border border-emerald-500/30 px-3 py-1 rounded-full">
-                SMARTAPI READY
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs font-mono">
-              <div>
-                <label className="text-gray-400 block mb-1 font-sans">Trading Symbol / Contract</label>
-                <input
-                  type="text"
-                  value={angelSymbol}
-                  onChange={(e) => setAngelSymbol(e.target.value.toUpperCase())}
-                  placeholder="e.g. NIFTY 24850 CALL, RELIANCE-EQ, BANKNIFTY 52400 PUT"
-                  className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3.5 py-2.5 text-white font-bold font-mono focus:outline-none focus:border-emerald-500"
-                />
-              </div>
-
-              <div>
-                <label className="text-gray-400 block mb-1 font-sans">Exchange Segment</label>
-                <select
-                  value={angelExchange}
-                  onChange={(e) => setAngelExchange(e.target.value)}
-                  className="w-full bg-gray-900 border border-gray-700 text-white font-bold rounded-xl px-3.5 py-2.5 focus:outline-none focus:border-emerald-500"
-                >
-                  <option value="NFO">NFO (NSE F&O Index / Stock Options)</option>
-                  <option value="NSE">NSE (Equity Cash)</option>
-                  <option value="BSE">BSE (Equity Cash)</option>
-                  <option value="MCX">MCX (Commodities Futures)</option>
-                </select>
-              </div>
-            </div>
-
-            {/* BUY / SELL Toggle & Product Type */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono">
-              <div className="col-span-2 bg-gray-900 border border-gray-800 p-1 rounded-xl flex items-center">
-                <button
-                  onClick={() => setAngelType("BUY")}
-                  className={`flex-1 py-2 rounded-lg font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                    angelType === "BUY"
-                      ? "bg-emerald-500 text-gray-950 shadow-md shadow-emerald-500/20"
-                      : "text-gray-400 hover:text-white"
-                  }`}
-                >
-                  <TrendingUp className="w-4 h-4" />
-                  <span>BUY (LONG)</span>
-                </button>
-                <button
-                  onClick={() => setAngelType("SELL")}
-                  className={`flex-1 py-2 rounded-lg font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                    angelType === "SELL"
-                      ? "bg-rose-500 text-white shadow-md shadow-rose-500/20"
-                      : "text-gray-400 hover:text-white"
-                  }`}
-                >
-                  <TrendingDown className="w-4 h-4" />
-                  <span>SELL (SHORT)</span>
-                </button>
-              </div>
-
-              <div>
-                <label className="text-gray-400 block mb-1 font-sans">Product Type</label>
-                <select
-                  value={angelProductType}
-                  onChange={(e) => setAngelProductType(e.target.value)}
-                  className="w-full bg-gray-900 border border-gray-700 text-white font-bold rounded-xl px-3 py-2 focus:outline-none focus:border-emerald-500"
-                >
-                  <option value="INTRADAY">INTRADAY (MIS)</option>
-                  <option value="CARRYFORWARD">CARRYFORWARD (NRML)</option>
-                  <option value="DELIVERY">DELIVERY (CNC)</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="text-gray-400 block mb-1 font-sans">Order Type</label>
-                <select
-                  value={angelPriceType}
-                  onChange={(e) => setAngelPriceType(e.target.value)}
-                  className="w-full bg-gray-900 border border-gray-700 text-white font-bold rounded-xl px-3 py-2 focus:outline-none focus:border-emerald-500"
-                >
-                  <option value="LIMIT">LIMIT ORDER</option>
-                  <option value="MARKET">MARKET ORDER</option>
-                  <option value="STOPLOSS_LIMIT">STOP LOSS LIMIT</option>
-                </select>
-              </div>
-            </div>
-
-            {/* Qty & Price */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs font-mono">
-              <div>
-                <label className="text-gray-400 block mb-1 font-sans">Quantity / Lots</label>
-                <input
-                  type="number"
-                  value={angelQty}
-                  onChange={(e) => setAngelQty(Number(e.target.value))}
-                  className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-white font-bold focus:outline-none focus:border-emerald-500"
-                />
-              </div>
-
-              <div>
-                <label className="text-gray-400 block mb-1 font-sans">Execution Price (₹)</label>
-                <input
-                  type="number"
-                  step="0.05"
-                  value={angelPrice}
-                  onChange={(e) => setAngelPrice(Number(e.target.value))}
-                  className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-white font-bold focus:outline-none focus:border-emerald-500"
-                />
-              </div>
-
-              <div>
-                <label className="text-rose-400 block mb-1 font-sans">Stop Loss (₹)</label>
-                <input
-                  type="number"
-                  step="0.05"
-                  value={angelStopLoss}
-                  onChange={(e) => setAngelStopLoss(Number(e.target.value))}
-                  className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-rose-400 font-bold focus:outline-none focus:border-rose-500"
-                />
-              </div>
-            </div>
-
-            <button
-              onClick={handleAngelPlaceOrder}
-              disabled={angelSubmitting}
-              className={`w-full py-3.5 rounded-xl text-sm font-black transition-all cursor-pointer shadow-2xl flex items-center justify-center gap-2 ${
-                angelType === "BUY"
-                  ? "bg-emerald-500 hover:bg-emerald-400 text-gray-950 shadow-emerald-500/25"
-                  : "bg-rose-500 hover:bg-rose-400 text-white shadow-rose-500/25"
-              }`}
-            >
-              {angelSubmitting ? (
-                <RefreshCw className="w-5 h-5 animate-spin" />
-              ) : (
-                <Zap className="w-5 h-5 fill-current" />
-              )}
-              <span>
-                {angelSubmitting
-                  ? "Transmitting Order to Angel One..."
-                  : `EXECUTE ${angelType} ORDER ON ANGEL ONE (${angelSymbol})`}
-              </span>
-            </button>
-          </div>
-
-          {/* Angel One Positions Table */}
-          <div className="bg-[#0e121b] border border-gray-800 p-6 rounded-2xl shadow-xl space-y-4">
-            <div className="flex flex-wrap items-center justify-between border-b border-gray-800 pb-3 gap-2">
-              <div className="flex items-center gap-2">
-                <Layers className="w-5 h-5 text-emerald-400" />
-                <h3 className="text-lg font-black text-white">Live Open Positions on Angel One</h3>
-              </div>
-
-              <div className="flex items-center gap-3">
-                <button
-                  onClick={handleAngelSquareOffAll}
-                  className="bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1"
-                >
-                  <XCircle className="w-3.5 h-3.5" />
-                  <span>Square Off All</span>
-                </button>
-              </div>
-            </div>
-
-            {angelPositions.length === 0 ? (
-              <div className="text-center py-8 text-gray-500 font-mono text-xs">
-                No open intraday positions on Angel One currently.
-              </div>
+            {!binance?.orders.length ? (
+              <p className="text-center py-6 text-gray-500 font-mono text-xs">No orders yet.</p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left font-mono text-xs text-gray-300">
                   <thead>
-                    <tr className="border-b border-gray-800 text-gray-400 uppercase text-[10px] font-sans">
-                      <th className="py-2.5 px-3">Trading Symbol</th>
-                      <th className="py-2.5 px-3">Exchange</th>
+                    <tr className="border-b border-gray-800 text-gray-400 uppercase text-[10px]">
+                      <th className="py-2.5 px-3">Order ID</th>
+                      <th className="py-2.5 px-3">Symbol</th>
+                      <th className="py-2.5 px-3">Side</th>
                       <th className="py-2.5 px-3">Type</th>
-                      <th className="py-2.5 px-3">Product</th>
                       <th className="py-2.5 px-3">Qty</th>
-                      <th className="py-2.5 px-3">Avg Price</th>
-                      <th className="py-2.5 px-3">LTP (₹)</th>
-                      <th className="py-2.5 px-3">P&L (₹)</th>
+                      <th className="py-2.5 px-3">Avg price</th>
+                      <th className="py-2.5 px-3">Status</th>
+                      <th className="py-2.5 px-3">Source</th>
+                      <th className="py-2.5 px-3">Time</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-800/60">
-                    {angelPositions.map((pos) => {
-                      const isPos = pos.pnl >= 0;
-                      return (
-                        <tr key={pos.id} className="hover:bg-gray-900/50 transition-all">
-                          <td className="py-3 px-3 font-bold text-white">{pos.tradingSymbol}</td>
-                          <td className="py-3 px-3">{pos.exchange}</td>
-                          <td className="py-3 px-3">
-                            <span
-                              className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                pos.type === "BUY"
-                                  ? "bg-emerald-500/20 text-emerald-400"
-                                  : "bg-rose-500/20 text-rose-400"
-                              }`}
-                            >
-                              {pos.type}
-                            </span>
-                          </td>
-                          <td className="py-3 px-3 text-gray-400">{pos.productType}</td>
-                          <td className="py-3 px-3 font-bold text-white">{pos.qty}</td>
-                          <td className="py-3 px-3">₹{pos.buyPrice.toFixed(2)}</td>
-                          <td className="py-3 px-3 font-bold text-white">₹{pos.ltp.toFixed(2)}</td>
-                          <td className={`py-3 px-3 font-bold ${isPos ? "text-emerald-400" : "text-rose-400"}`}>
-                            {isPos ? "+" : ""}₹{pos.pnl.toFixed(2)} ({isPos ? "+" : ""}{pos.pnlPercent}%)
-                          </td>
-                        </tr>
-                      );
-                    })}
+                    {binance.orders.map((o) => (
+                      <tr key={o.orderId}>
+                        <td className="py-2.5 px-3 text-gray-400">{o.orderId}</td>
+                        <td className="py-2.5 px-3 font-bold text-white">{o.symbol}</td>
+                        <td className={`py-2.5 px-3 font-bold ${o.side === "BUY" ? "text-emerald-400" : "text-rose-400"}`}>{o.side}</td>
+                        <td className="py-2.5 px-3 text-gray-400">{o.type}</td>
+                        <td className="py-2.5 px-3">{o.executedQty || o.origQty}</td>
+                        <td className="py-2.5 px-3">{num(o.avgPrice || o.price, 6)}</td>
+                        <td className="py-2.5 px-3">{o.status}</td>
+                        <td className="py-2.5 px-3 text-gray-400">{o.source}</td>
+                        <td className="py-2.5 px-3 text-gray-400">{fmtTime(o.time)}</td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>
@@ -1473,384 +836,417 @@ export const BrokerCryptoConnector: React.FC<BrokerCryptoConnectorProps> = ({
         </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* 🪙 VIEW 3: COINDCX / WAZIRX (INDIAN CRYPTO INR PAIRS) */}
-      {/* ========================================================================= */}
-      {selectedExchange === "coindcx" && (
-        <div className="bg-[#0e121b] border border-gray-800 p-6 rounded-2xl shadow-xl space-y-6">
-          <div className="flex items-center gap-3 border-b border-gray-800 pb-4">
-            <div className="p-3 bg-blue-500/20 text-blue-400 rounded-xl">
-              <IndianRupee className="w-6 h-6" />
-            </div>
+      {/* ================= ANGEL ONE ================= */}
+      {selectedExchange === "angelone" && (
+        <div className="space-y-6">
+          <div className={`${card} p-6 flex flex-col md:flex-row md:items-center justify-between gap-4`}>
             <div>
-              <h3 className="text-xl font-bold text-white">CoinDCX & WazirX Indian Crypto Connector</h3>
-              <p className="text-xs text-gray-400">Trade Crypto directly in Indian Rupees (₹) with INR deposit/withdrawal support.</p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 font-mono text-xs">
-            <div className="bg-gray-900 border border-gray-800 p-4 rounded-xl space-y-2">
-              <span className="text-gray-400 text-[11px] block font-sans">Supported INR Pairs</span>
-              <div className="text-white font-bold space-y-1">
-                <div className="flex justify-between"><span>BTC/INR</span> <span className="text-emerald-400">₹56,80,000</span></div>
-                <div className="flex justify-between"><span>ETH/INR</span> <span className="text-emerald-400">₹3,02,400</span></div>
-                <div className="flex justify-between"><span>SOL/INR</span> <span className="text-emerald-400">₹12,850</span></div>
-                <div className="flex justify-between"><span>USDT/INR</span> <span className="text-emerald-400">₹88.65</span></div>
-              </div>
-            </div>
-
-            <div className="bg-gray-900 border border-gray-800 p-4 rounded-xl space-y-2 col-span-2">
-              <span className="text-gray-400 text-[11px] block font-sans">Direct API Connector Setup</span>
-              <p className="text-xs text-gray-300 font-sans">
-                You can generate an API Key & Secret Key in CoinDCX / WazirX Account Settings &gt; API Management, and paste below to enable 1-click execution for Indian Crypto pairs.
+              <h3 className="text-2xl font-black text-white">
+                Angel One <span className="text-emerald-400">SmartAPI</span>
+              </h3>
+              <p className="text-xs text-gray-400 mt-1">
+                {angel?.source === "paper"
+                  ? angel.note || "Paper book: no order reaches Angel One. Paper fills use the price you enter."
+                  : "LIVE: orders go to your Angel One account."}
               </p>
-              <div className="flex gap-2 pt-2">
-                <input
-                  type="text"
-                  placeholder="CoinDCX API Key"
-                  className="flex-1 bg-gray-950 border border-gray-700 rounded-xl px-3 py-2 text-white text-xs font-mono"
-                />
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="bg-gray-900 border border-gray-800 px-3.5 py-2 rounded-xl text-xs font-mono">
+                <span className="text-gray-400 block text-[10px] uppercase">Session</span>
+                <span className={`font-bold flex items-center gap-1.5 ${angel?.session.connected ? "text-emerald-400" : "text-gray-500"}`}>
+                  <UserCheck className="w-3.5 h-3.5" />
+                  {angel?.session.connected ? `${angel.session.clientName} (${angel.session.clientCode})` : "Not connected"}
+                </span>
+              </div>
+              {angel?.session.connected ? (
                 <button
-                  onClick={() => onShowToast && onShowToast("CoinDCX API Connected!")}
-                  className="bg-blue-500 hover:bg-blue-400 text-white font-bold px-4 py-2 rounded-xl text-xs cursor-pointer"
+                  onClick={() => run("angel-logout", () => api("/api/angelone/logout", { body: {} }))}
+                  className="bg-gray-900 hover:bg-gray-800 border border-gray-700 text-gray-300 font-bold px-4 py-2.5 rounded-xl text-xs flex items-center gap-2 cursor-pointer"
                 >
-                  Connect
+                  <LogOut className="w-4 h-4" /> Disconnect
                 </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* ⚡ VIEW 4: BYBIT / OKX GLOBAL FUTURES */}
-      {/* ========================================================================= */}
-      {selectedExchange === "bybit" && (
-        <div className="bg-[#0e121b] border border-gray-800 p-6 rounded-2xl shadow-xl space-y-6">
-          <div className="flex items-center gap-3 border-b border-gray-800 pb-4">
-            <div className="p-3 bg-purple-500/20 text-purple-400 rounded-xl">
-              <Cpu className="w-6 h-6" />
-            </div>
-            <div>
-              <h3 className="text-xl font-bold text-white">Bybit & OKX Perpetual Futures Connector</h3>
-              <p className="text-xs text-gray-400">Ultra-low latency connection for perpetual swaps with up to 100x leverage.</p>
+              ) : (
+                <button
+                  onClick={() => setAngelLoginOpen(true)}
+                  disabled={!angel?.configured}
+                  title={angel?.configured ? undefined : "Set ANGEL_CLIENT_CODE and ANGEL_API_KEY on the server"}
+                  className="bg-emerald-500 hover:bg-emerald-400 text-gray-950 font-bold px-4 py-2.5 rounded-xl text-xs flex items-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <Key className="w-4 h-4" /> Connect with TOTP
+                </button>
+              )}
             </div>
           </div>
 
-          <div className="bg-gray-900 border border-gray-800 p-5 rounded-xl space-y-4">
-            <h4 className="text-sm font-bold text-white">Bybit / OKX REST API Credentials</h4>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-mono">
+          {loadErrors.angel ? (
+            <div className="bg-rose-500/10 border border-rose-500/40 text-rose-200 text-xs rounded-2xl p-4">
+              Could not load Angel One data: {loadErrors.angel}
+            </div>
+          ) : angel?.needsLogin ? (
+            <div className="bg-amber-500/10 border border-amber-500/40 text-amber-200 text-xs rounded-2xl p-4">
+              LIVE mode: connect Angel One with today's TOTP to see funds and positions and to trade.
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <Stat label="Available cash" value={`₹${num(angel?.funds?.availableCash)}`} />
+              <Stat label="Used margin" value={`₹${num(angel?.funds?.usedMargin)}`} tone="text-amber-400" />
+              <Stat label="Net balance" value={`₹${num(angel?.funds?.totalBalance)}`} tone="text-blue-400" />
+              <Stat label="Today's P&L" value={signed(angel?.funds?.todaysPnl ?? 0, "₹")} tone={pnlClass(angel?.funds?.todaysPnl ?? 0)} />
+            </div>
+          )}
+
+          {/* Order pad */}
+          <div className={`${card} p-6 space-y-5`}>
+            <div className="flex items-center gap-2 border-b border-gray-800 pb-3">
+              <Zap className="w-5 h-5 text-emerald-400" />
+              <h3 className="text-lg font-black text-white">New Angel One order</h3>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs font-mono">
               <div>
-                <label className="text-gray-400 block mb-1 font-sans">API Key</label>
+                <label className="text-gray-400 block mb-1">Trading symbol</label>
                 <input
-                  type="text"
-                  placeholder="Bybit / OKX API Key"
-                  className="w-full bg-gray-950 border border-gray-700 rounded-xl px-3 py-2 text-white font-mono"
+                  aria-label="Angel One trading symbol"
+                  value={angelSymbol}
+                  onChange={(e) => setAngelSymbol(e.target.value.toUpperCase())}
+                  placeholder="e.g. RELIANCE-EQ"
+                  className={input}
                 />
               </div>
               <div>
-                <label className="text-gray-400 block mb-1 font-sans">API Secret</label>
+                <label className="text-gray-400 block mb-1">
+                  Symbol token {isLive && <span className="text-rose-400">(required for live)</span>}
+                </label>
                 <input
-                  type="password"
-                  placeholder="Bybit / OKX API Secret"
-                  className="w-full bg-gray-950 border border-gray-700 rounded-xl px-3 py-2 text-white font-mono"
+                  aria-label="Angel One symbol token"
+                  value={angelToken}
+                  onChange={(e) => setAngelToken(e.target.value.replace(/\D/g, ""))}
+                  placeholder="from Angel One instrument list"
+                  className={input}
                 />
+              </div>
+              <div>
+                <label className="text-gray-400 block mb-1">Exchange</label>
+                <select aria-label="Angel One exchange" value={angelExchange} onChange={(e) => setAngelExchange(e.target.value)} className={input}>
+                  <option value="NSE">NSE (equity)</option>
+                  <option value="BSE">BSE (equity)</option>
+                  <option value="NFO">NFO (NSE F&amp;O)</option>
+                  <option value="BFO">BFO (BSE F&amp;O)</option>
+                  <option value="MCX">MCX (commodities)</option>
+                </select>
               </div>
             </div>
+
+            <Toggle options={SIDE_OPTIONS} value={angelSide} onChange={(v) => setAngelSide(v as "BUY" | "SELL")} />
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs font-mono">
+              <div>
+                <label className="text-gray-400 block mb-1">Product</label>
+                <select aria-label="Angel One product type" value={angelProductType} onChange={(e) => setAngelProductType(e.target.value)} className={input}>
+                  <option value="INTRADAY">INTRADAY (MIS)</option>
+                  <option value="DELIVERY">DELIVERY (CNC)</option>
+                  <option value="CARRYFORWARD">CARRYFORWARD (NRML)</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-gray-400 block mb-1">Order type</label>
+                <select aria-label="Angel One order type" value={angelOrderType} onChange={(e) => setAngelOrderType(e.target.value as "MARKET" | "LIMIT")} className={input}>
+                  <option value="LIMIT">LIMIT</option>
+                  <option value="MARKET">MARKET</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-gray-400 block mb-1">Quantity (shares / units)</label>
+                <input type="number" min={1} step={1} aria-label="Angel One quantity" value={angelQty} onChange={(e) => setAngelQty(Number(e.target.value))} className={input} />
+              </div>
+              <div>
+                <label className="text-gray-400 block mb-1">Price (₹)</label>
+                <input type="number" min={0} step="0.05" aria-label="Angel One price" value={angelPrice} onChange={(e) => setAngelPrice(Number(e.target.value))} className={input} />
+              </div>
+            </div>
+            <p className="text-[11px] text-gray-400">
+              Paper orders fill at the price you enter. For F&amp;O, quantity is in units (lots × lot size). Automatic instrument lookup
+              is coming in Phase 2.
+            </p>
+
             <button
-              onClick={() => onShowToast && onShowToast("Bybit API Authenticated successfully!")}
-              className="bg-purple-500 hover:bg-purple-400 text-white font-bold px-5 py-2.5 rounded-xl text-xs cursor-pointer shadow-lg shadow-purple-500/20"
+              onClick={handleAngelOrder}
+              disabled={busy === "angel-order" || killOn || !trading || !angelSymbol}
+              className={`w-full py-3.5 rounded-xl text-sm font-black cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed ${
+                angelSide === "BUY" ? "bg-emerald-500 hover:bg-emerald-400 text-gray-950" : "bg-rose-500 hover:bg-rose-400 text-white"
+              }`}
             >
-              Connect Bybit / OKX Account
+              {busy === "angel-order" ? <RefreshCw className="w-5 h-5 animate-spin" /> : <Zap className="w-5 h-5" />}
+              {killOn ? "Kill switch is ON" : `${angelSide} ${angelQty} ${angelSymbol || "—"} — ${isLive ? "LIVE" : "PAPER"}`}
             </button>
           </div>
+
+          {/* Positions */}
+          <div className={`${card} p-6 space-y-4`}>
+            <div className="flex flex-wrap items-center justify-between border-b border-gray-800 pb-3 gap-2">
+              <h3 className="text-lg font-black text-white flex items-center gap-2">
+                <Layers className="w-5 h-5 text-emerald-400" />
+                Open positions {angel?.source === "paper" && <span className="text-xs text-gray-400 font-normal">(paper)</span>}
+              </h3>
+              <button
+                onClick={squareOffAngel}
+                disabled={busy === "angel-squareoff" || !angel?.positions.length}
+                className="bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer flex items-center gap-1 disabled:opacity-40"
+              >
+                <XCircle className="w-3.5 h-3.5" /> Square off all
+              </button>
+            </div>
+            {!angel?.positions.length ? (
+              <p className="text-center py-8 text-gray-500 font-mono text-xs">No open positions.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left font-mono text-xs text-gray-300">
+                  <thead>
+                    <tr className="border-b border-gray-800 text-gray-400 uppercase text-[10px]">
+                      <th className="py-2.5 px-3">Symbol</th>
+                      <th className="py-2.5 px-3">Exchange</th>
+                      <th className="py-2.5 px-3">Side</th>
+                      <th className="py-2.5 px-3">Product</th>
+                      <th className="py-2.5 px-3">Qty</th>
+                      <th className="py-2.5 px-3">Avg price</th>
+                      <th className="py-2.5 px-3">LTP</th>
+                      <th className="py-2.5 px-3">P&amp;L</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-800/60">
+                    {angel.positions.map((p) => (
+                      <tr key={p.id}>
+                        <td className="py-3 px-3 font-bold text-white">{p.tradingSymbol}</td>
+                        <td className="py-3 px-3">{p.exchange}</td>
+                        <td className={`py-3 px-3 font-bold ${p.type === "BUY" ? "text-emerald-400" : "text-rose-400"}`}>{p.type}</td>
+                        <td className="py-3 px-3 text-gray-400">{p.productType}</td>
+                        <td className="py-3 px-3 font-bold text-white">{p.qty}</td>
+                        <td className="py-3 px-3">₹{num(p.buyPrice)}</td>
+                        <td className="py-3 px-3 font-bold text-white">₹{num(p.ltp)}</td>
+                        <td className={`py-3 px-3 font-bold ${pnlClass(p.pnl)}`}>
+                          {signed(p.pnl, "₹")} ({signed(p.pnlPercent)}%)
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* Orders */}
+          <div className={`${card} p-6 space-y-4`}>
+            <h3 className="text-lg font-black text-white flex items-center gap-2 border-b border-gray-800 pb-3">
+              <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+              {angel?.source === "broker" && !angel.needsLogin ? "Angel One order book (today)" : "Orders"}
+            </h3>
+            {!angel?.orders.length ? (
+              <p className="text-center py-6 text-gray-500 font-mono text-xs">No orders yet.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left font-mono text-xs text-gray-300">
+                  <thead>
+                    <tr className="border-b border-gray-800 text-gray-400 uppercase text-[10px]">
+                      <th className="py-2.5 px-3">Order ID</th>
+                      <th className="py-2.5 px-3">Symbol</th>
+                      <th className="py-2.5 px-3">Side</th>
+                      <th className="py-2.5 px-3">Product</th>
+                      <th className="py-2.5 px-3">Type</th>
+                      <th className="py-2.5 px-3">Qty</th>
+                      <th className="py-2.5 px-3">Price</th>
+                      <th className="py-2.5 px-3">Status</th>
+                      <th className="py-2.5 px-3">Time</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-800/60">
+                    {angel.orders.map((o) => (
+                      <tr key={o.orderId}>
+                        <td className="py-2.5 px-3 text-gray-400">{o.orderId}</td>
+                        <td className="py-2.5 px-3 font-bold text-white">{o.symbol}</td>
+                        <td className={`py-2.5 px-3 font-bold ${o.type === "BUY" ? "text-emerald-400" : "text-rose-400"}`}>{o.type}</td>
+                        <td className="py-2.5 px-3 text-gray-400">{o.productType}</td>
+                        <td className="py-2.5 px-3 text-gray-400">{o.orderType}</td>
+                        <td className="py-2.5 px-3">{o.qty}</td>
+                        <td className="py-2.5 px-3">₹{num(o.price)}</td>
+                        <td className="py-2.5 px-3">{o.status}</td>
+                        <td className="py-2.5 px-3 text-gray-400">{fmtTime(o.timestamp)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* 🤖 VIEW 5: UNIVERSAL WEBHOOK TRADING BOTS (TRADINGVIEW, 3COMMAS, CORNIX) */}
-      {/* ========================================================================= */}
+      {/* ================= WEBHOOKS ================= */}
       {selectedExchange === "webhook" && (
-        <div className="bg-[#0e121b] border border-gray-800 p-6 rounded-2xl shadow-xl space-y-5">
+        <div className={`${card} p-6 space-y-5`}>
           <div className="flex items-center gap-3 border-b border-gray-800 pb-4">
             <div className="p-3 bg-cyan-500/20 text-cyan-400 rounded-xl">
               <Send className="w-6 h-6" />
             </div>
             <div>
-              <h3 className="text-xl font-bold text-white">Universal Webhook Trading Bot Gateway</h3>
+              <h3 className="text-xl font-bold text-white">TradingView webhooks</h3>
               <p className="text-xs text-gray-400">
-                Connect TradingView Alerts, 3Commas, Cornix Telegram Bots, or custom Python/Node scripts to execute crypto trades automatically.
+                Alerts place orders in the server's current mode, with the same risk limits and kill switch as this page.
               </p>
             </div>
+            <span
+              className={`ml-auto text-[10px] font-black px-2.5 py-1 rounded-full border ${
+                trading?.webhookTradingEnabled ? "text-emerald-300 border-emerald-500/40 bg-emerald-500/10" : "text-gray-400 border-gray-700"
+              }`}
+            >
+              {trading?.webhookTradingEnabled ? "ENABLED" : "DISABLED"}
+            </span>
           </div>
 
-          <div className="space-y-4">
-            <div>
-              <label className="text-gray-400 text-xs block mb-1 font-sans">Your Webhook Endpoint URL</label>
-              <div className="bg-gray-950 border border-gray-800 p-3 rounded-xl text-xs font-mono text-cyan-300 select-all">
-                {webhookUrl}
-              </div>
-            </div>
+          {!trading?.webhookTradingEnabled && (
+            <p className="text-xs text-amber-200 bg-amber-500/10 border border-amber-500/40 rounded-xl p-3">
+              Webhooks are off. To turn them on, set WEBHOOK_TRADING_ENABLED=true and a long random WEBHOOK_SECRET on the server, then restart.
+            </p>
+          )}
 
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-gray-400 text-xs font-sans">TradingView Alert Message JSON Template</label>
-                <button
-                  onClick={handleCopyWebhook}
-                  className="text-xs text-emerald-400 hover:underline flex items-center gap-1 cursor-pointer"
-                >
-                  {copiedWebhook ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copiedWebhook ? "Copied to Clipboard!" : "Copy JSON"}</span>
-                </button>
-              </div>
-              <pre className="bg-gray-950 border border-gray-800 p-4 rounded-xl text-xs font-mono text-gray-300 overflow-x-auto">
-                {webhookPayload}
-              </pre>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ================= BINANCE LOGIN MODAL ================= */}
-      {isBinLoginOpen && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#0e121b] border border-gray-800 max-w-md w-full rounded-2xl p-6 space-y-4 shadow-2xl relative">
-            <div className="flex items-center justify-between border-b border-gray-800 pb-3">
-              <div className="flex items-center gap-2">
-                <span className="text-lg font-black text-amber-400">₿</span>
-                <h3 className="text-base font-bold text-white">Binance API Key Configuration</h3>
-              </div>
-              <button
-                onClick={() => setIsBinLoginOpen(false)}
-                className="text-gray-400 hover:text-white p-1"
-              >
-                <XCircle className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleBinanceConnect} className="space-y-3 font-mono text-xs">
-              <div>
-                <label className="text-gray-400 block mb-1 font-sans">Trading Network</label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setBinNetwork("MAINNET")}
-                    className={`py-2 rounded-xl font-bold border transition-all cursor-pointer ${
-                      binNetwork === "MAINNET"
-                        ? "bg-amber-400 text-gray-950 border-amber-300"
-                        : "bg-gray-900 text-gray-400 border-gray-800"
-                    }`}
-                  >
-                    Live Mainnet
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setBinNetwork("TESTNET")}
-                    className={`py-2 rounded-xl font-bold border transition-all cursor-pointer ${
-                      binNetwork === "TESTNET"
-                        ? "bg-amber-400 text-gray-950 border-amber-300"
-                        : "bg-gray-900 text-gray-400 border-gray-800"
-                    }`}
-                  >
-                    Testnet Demo (Free)
+          {[
+            {
+              key: "binance",
+              title: "Binance futures",
+              url: `${window.location.origin}/api/webhooks/binance`,
+              payload: { secret: "<your WEBHOOK_SECRET>", ticker: "{{ticker}}", action: "{{strategy.order.action}}", quantity: 0.001, leverage: 1 },
+            },
+            {
+              key: "angel",
+              title: "Angel One",
+              url: `${window.location.origin}/api/webhooks/angelone`,
+              payload: {
+                secret: "<your WEBHOOK_SECRET>",
+                ticker: "RELIANCE-EQ",
+                symbolToken: "<instrument token>",
+                exchange: "NSE",
+                action: "{{strategy.order.action}}",
+                qty: 1,
+                productType: "INTRADAY",
+                orderType: "MARKET",
+              },
+            },
+          ].map((w) => {
+            const json = JSON.stringify(w.payload, null, 2);
+            return (
+              <div key={w.key} className="space-y-2">
+                <h4 className="text-sm font-bold text-white">{w.title}</h4>
+                <div className="bg-gray-950 border border-gray-800 p-3 rounded-xl text-xs font-mono text-cyan-300 select-all">{w.url}</div>
+                <div className="flex items-center justify-between">
+                  <span className="text-gray-400 text-xs">Alert message JSON</span>
+                  <button onClick={() => copy(w.key, json)} className="text-xs text-emerald-400 hover:underline flex items-center gap-1 cursor-pointer">
+                    {copied === w.key ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copied === w.key ? "Copied" : "Copy JSON"}
                   </button>
                 </div>
+                <pre className="bg-gray-950 border border-gray-800 p-4 rounded-xl text-xs font-mono text-gray-300 overflow-x-auto">{json}</pre>
               </div>
-
-              <div>
-                <label className="text-gray-400 block mb-1 font-sans">Binance API Key</label>
-                <input
-                  type="text"
-                  value={binApiKey}
-                  onChange={(e) => setBinApiKey(e.target.value)}
-                  placeholder="Enter Binance API Key"
-                  required
-                  className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-amber-400"
-                />
-              </div>
-
-              <div>
-                <label className="text-gray-400 block mb-1 font-sans">Binance Secret Key</label>
-                <input
-                  type="password"
-                  value={binSecretKey}
-                  onChange={(e) => setBinSecretKey(e.target.value)}
-                  placeholder="Enter Binance Secret Key"
-                  required
-                  className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-amber-400"
-                />
-              </div>
-
-              <div className="pt-2">
-                <button
-                  type="submit"
-                  disabled={binIsConnecting}
-                  className="w-full py-3 bg-amber-400 hover:bg-amber-300 text-gray-950 font-bold rounded-xl text-xs transition-all shadow-lg shadow-amber-400/20 flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  {binIsConnecting ? <RefreshCw className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
-                  <span>{binIsConnecting ? "Connecting to Binance..." : "Connect Binance Account"}</span>
-                </button>
-              </div>
-            </form>
-          </div>
+            );
+          })}
         </div>
       )}
 
-      {/* ================= ANGEL ONE LOGIN MODAL ================= */}
-      {isAngelLoginOpen && (
+      {/* ================= ANGEL ONE LOGIN ================= */}
+      {angelLoginOpen && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#0e121b] border border-gray-800 max-w-md w-full rounded-2xl p-6 space-y-4 shadow-2xl relative">
+          <form onSubmit={handleAngelLogin} className="bg-[#0e121b] border border-gray-800 max-w-sm w-full rounded-2xl p-6 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between border-b border-gray-800 pb-3">
-              <div className="flex items-center gap-2">
-                <Key className="w-5 h-5 text-emerald-400" />
-                <h3 className="text-base font-bold text-white">Angel One SmartAPI Authentication</h3>
-              </div>
-              <button
-                onClick={() => setIsAngelLoginOpen(false)}
-                className="text-gray-400 hover:text-white p-1"
-              >
+              <h3 className="text-base font-bold text-white flex items-center gap-2">
+                <ShieldCheck className="w-5 h-5 text-emerald-400" /> Connect Angel One
+              </h3>
+              <button type="button" onClick={() => setAngelLoginOpen(false)} aria-label="Close" className="text-gray-400 hover:text-white cursor-pointer">
                 <XCircle className="w-5 h-5" />
               </button>
             </div>
-
-            <form onSubmit={handleAngelConnect} className="space-y-3 font-mono text-xs">
-              <div>
-                <label className="text-gray-400 block mb-1 font-sans">Angel One Client Code</label>
-                <input
-                  type="text"
-                  value={angelClientCode}
-                  onChange={(e) => setAngelClientCode(e.target.value)}
-                  placeholder="e.g. A123456"
-                  required
-                  className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-white font-bold focus:outline-none focus:border-emerald-500"
-                />
-              </div>
-
-              <div>
-                <label className="text-gray-400 block mb-1 font-sans">SmartAPI Key</label>
-                <input
-                  type="text"
-                  value={angelApiKey}
-                  onChange={(e) => setAngelApiKey(e.target.value)}
-                  placeholder="App API Key"
-                  required
-                  className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-white font-bold focus:outline-none focus:border-emerald-500"
-                />
-              </div>
-
-              <div>
-                <label className="text-gray-400 block mb-1 font-sans">PIN / Password</label>
+            <p className="text-xs text-gray-400">Client code and API key come from the server. Enter today's authenticator code.</p>
+            {!angel?.pinConfigured && (
+              <div className="text-xs">
+                <label className="text-gray-400 block mb-1">Angel One PIN</label>
                 <input
                   type="password"
-                  value={angelPassword}
-                  onChange={(e) => setAngelPassword(e.target.value)}
+                  autoComplete="off"
                   required
-                  className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-white font-bold focus:outline-none focus:border-emerald-500"
+                  value={angelPin}
+                  onChange={(e) => setAngelPin(e.target.value)}
+                  className={input}
                 />
               </div>
-
-              <div>
-                <label className="text-gray-400 block mb-1 font-sans">Authenticator TOTP (6-digit)</label>
-                <input
-                  type="text"
-                  value={angelTotp}
-                  onChange={(e) => setAngelTotp(e.target.value)}
-                  placeholder="123456"
-                  required
-                  className="w-full bg-gray-900 border border-gray-700 rounded-xl px-3 py-2 text-white font-bold focus:outline-none focus:border-emerald-500"
-                />
-              </div>
-
-              <div className="pt-2">
-                <button
-                  type="submit"
-                  disabled={angelIsConnecting}
-                  className="w-full py-3 bg-emerald-500 hover:bg-emerald-400 text-gray-950 font-bold rounded-xl text-xs transition-all shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  {angelIsConnecting ? <RefreshCw className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
-                  <span>{angelIsConnecting ? "Authenticating..." : "Connect Angel One SmartAPI"}</span>
-                </button>
-              </div>
-            </form>
-          </div>
+            )}
+            <div className="text-xs">
+              <label className="text-gray-400 block mb-1">TOTP (6 digits)</label>
+              <input
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                required
+                pattern="\d{6}"
+                maxLength={6}
+                value={angelTotp}
+                onChange={(e) => setAngelTotp(e.target.value.replace(/\D/g, ""))}
+                className={`${input} tracking-[0.4em] text-center`}
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={busy === "angel-login"}
+              className="w-full py-3 bg-emerald-500 hover:bg-emerald-400 text-gray-950 font-bold rounded-xl text-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              {busy === "angel-login" && <RefreshCw className="w-4 h-4 animate-spin" />}
+              Connect
+            </button>
+          </form>
         </div>
       )}
 
-      {/* ================= LIVE PRODUCTION REAL MONEY CONFIRMATION MODAL ================= */}
-      {showLiveConfirmModal && pendingActionDetails && (
+      {/* ================= LIVE ORDER CONFIRMATION ================= */}
+      {pendingLive && (
         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="bg-[#0e121b] border-2 border-red-500/60 max-w-lg w-full rounded-2xl p-6 space-y-5 shadow-2xl relative animate-in fade-in zoom-in-95">
+          <div className="bg-[#0e121b] border-2 border-red-500/60 max-w-lg w-full rounded-2xl p-6 space-y-5 shadow-2xl">
             <div className="flex items-start gap-3 border-b border-gray-800 pb-4">
               <div className="p-3 bg-red-500/20 text-red-400 rounded-xl">
                 <AlertTriangle className="w-6 h-6" />
               </div>
-              <div className="flex-1">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-lg font-black text-white">LIVE ORDER CONFIRMATION</h3>
-                  <span className="bg-red-500 text-white font-black text-[10px] px-2 py-0.5 rounded-full uppercase animate-pulse">
-                    REAL MONEY
-                  </span>
+              <div>
+                <h3 className="text-lg font-black text-white">Confirm LIVE order</h3>
+                <p className="text-xs text-red-400 font-semibold mt-0.5">This sends a real order to your broker account.</p>
+              </div>
+            </div>
+            <dl className="bg-gray-950 border border-gray-800 rounded-xl p-4 space-y-2 text-xs font-mono">
+              {[
+                ["Broker", pendingLive.broker],
+                ["Symbol", pendingLive.ticker],
+                ["Side", pendingLive.action],
+                ["Quantity", pendingLive.qty],
+                ["Price", pendingLive.price],
+                ["Order value", pendingLive.notional],
+              ].map(([k, v]) => (
+                <div key={k} className="flex justify-between gap-4 border-b border-gray-900 pb-1.5 last:border-0">
+                  <dt className="text-gray-400">{k}</dt>
+                  <dd className="text-white font-bold text-right">{v}</dd>
                 </div>
-                <p className="text-xs text-red-400 font-semibold mt-0.5">
-                  You are about to execute a real trade on your live broker account.
-                </p>
-              </div>
-            </div>
-
-            <div className="bg-gray-950 border border-gray-800 rounded-xl p-4 space-y-2 text-xs font-mono">
-              <div className="flex justify-between border-b border-gray-900 pb-1.5">
-                <span className="text-gray-400 font-sans">Broker Gateway</span>
-                <span className="text-white font-bold">{pendingActionDetails.broker}</span>
-              </div>
-              <div className="flex justify-between border-b border-gray-900 pb-1.5">
-                <span className="text-gray-400 font-sans">Trading Symbol</span>
-                <span className="text-amber-400 font-black">{pendingActionDetails.ticker}</span>
-              </div>
-              <div className="flex justify-between border-b border-gray-900 pb-1.5">
-                <span className="text-gray-400 font-sans">Action / Side</span>
-                <span className={`font-bold ${pendingActionDetails.action.includes("BUY") ? "text-emerald-400" : "text-rose-400"}`}>
-                  {pendingActionDetails.action}
-                </span>
-              </div>
-              <div className="flex justify-between border-b border-gray-900 pb-1.5">
-                <span className="text-gray-400 font-sans">Quantity</span>
-                <span className="text-white font-bold">{pendingActionDetails.qty}</span>
-              </div>
-              <div className="flex justify-between border-b border-gray-900 pb-1.5">
-                <span className="text-gray-400 font-sans">Price</span>
-                <span className="text-white font-bold">${pendingActionDetails.price.toLocaleString()}</span>
-              </div>
-              <div className="flex justify-between pt-1">
-                <span className="text-gray-400 font-sans">Estimated Notional Value</span>
-                <span className="text-emerald-400 font-black">${pendingActionDetails.notional.toLocaleString()}</span>
-              </div>
-            </div>
-
-            <p className="text-[11px] text-gray-400 leading-relaxed">
-              By confirming, this signed order will be transmitted directly via REST API to your broker. Ensure your stop loss boundaries are active.
+              ))}
+            </dl>
+            <p className="text-[11px] text-gray-400">
+              The server checks your per-order and daily-loss limits before sending. No stop loss is placed automatically.
             </p>
-
-            <div className="grid grid-cols-2 gap-3 pt-1">
+            <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
-                onClick={() => {
-                  setShowLiveConfirmModal(false);
-                  setPendingLiveAction(null);
-                }}
-                className="w-full py-2.5 bg-gray-900 hover:bg-gray-800 text-gray-300 font-bold rounded-xl text-xs border border-gray-700 transition-all cursor-pointer"
+                onClick={() => setPendingLive(null)}
+                className="py-2.5 bg-gray-900 hover:bg-gray-800 text-gray-300 font-bold rounded-xl text-xs border border-gray-700 cursor-pointer"
               >
-                Cancel Order
+                Cancel
               </button>
               <button
                 type="button"
-                disabled={binSubmitting || angelSubmitting}
-                onClick={() => {
-                  if (pendingLiveAction) pendingLiveAction();
-                }}
-                className="w-full py-2.5 bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 text-white font-black rounded-xl text-xs shadow-lg shadow-red-600/30 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                disabled={busy !== null}
+                onClick={() => pendingLive.run()}
+                className="py-2.5 bg-red-600 hover:bg-red-500 text-white font-black rounded-xl text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
-                <Zap className="w-4 h-4 fill-current" />
-                <span>CONFIRM LIVE ORDER</span>
+                <Zap className="w-4 h-4" /> Confirm LIVE order
               </button>
             </div>
           </div>

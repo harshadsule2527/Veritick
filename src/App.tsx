@@ -9,11 +9,15 @@ import { RiskCalculator } from "./components/RiskCalculator";
 import { EconomicCalendar } from "./components/EconomicCalendar";
 import { AngelOneConnector } from "./components/AngelOneConnector";
 import { AIChatDrawer } from "./components/AIChatDrawer";
+import { LoginScreen } from "./components/LoginScreen";
+import { api, UNAUTHORIZED_EVENT } from "./lib/api";
 import { Signal, Timeframe } from "./types";
 import { INITIAL_SIGNALS } from "./data/mockData";
-import { Activity, ShieldCheck, Zap, Sparkles, Check } from "lucide-react";
+import { Activity, Check, RefreshCw } from "lucide-react";
 
 export default function App() {
+  const [auth, setAuth] = useState<"checking" | "in" | "out">("checking");
+  const [signalsAreDemo, setSignalsAreDemo] = useState<boolean>(true);
   const [activeTab, setActiveTab] = useState<string>("terminal");
   const [selectedTicker, setSelectedTicker] = useState<string>("NIFTY 50");
   const [timeframe, setTimeframe] = useState<Timeframe>("1h");
@@ -24,17 +28,34 @@ export default function App() {
   // Angel One Pre-filled execution signal state
   const [selectedAngelSignal, setSelectedAngelSignal] = useState<Signal | null>(null);
 
-  // Fetch signals from Express backend on load
+  // Check the owner session on load, and drop back to the login screen whenever the API says 401.
   useEffect(() => {
-    fetch("/api/signals")
-      .then((res) => res.json())
+    api<{ authenticated: boolean }>("/api/auth/me")
+      .then((d) => setAuth(d.authenticated ? "in" : "out"))
+      .catch(() => setAuth("out"));
+    const onUnauthorized = () => setAuth("out");
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+  }, []);
+
+  // Fetch signals once signed in
+  useEffect(() => {
+    if (auth !== "in") return;
+    api<{ signals: Signal[]; demo?: boolean }>("/api/signals")
       .then((data) => {
-        if (data.success && data.signals) {
-          setSignals(data.signals);
-        }
+        setSignals(data.signals);
+        setSignalsAreDemo(Boolean(data.demo));
       })
       .catch((err) => console.log("Signals fetch fallback to local:", err));
-  }, []);
+  }, [auth]);
+
+  const handleLogout = async () => {
+    try {
+      await api("/api/auth/logout", { body: {} });
+    } finally {
+      setAuth("out");
+    }
+  };
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -65,6 +86,15 @@ export default function App() {
     showToast(`Loaded ${sig.ticker} signal into ${brokerName} Execution Pad!`);
   };
 
+  if (auth === "checking") {
+    return (
+      <div className="min-h-screen bg-[#07090e] flex items-center justify-center text-gray-400">
+        <RefreshCw className="w-5 h-5 animate-spin" />
+      </div>
+    );
+  }
+  if (auth === "out") return <LoginScreen onSuccess={() => setAuth("in")} />;
+
   return (
     <div className="min-h-screen bg-[#07090e] text-gray-100 font-sans selection:bg-emerald-500 selection:text-black flex flex-col">
       {/* App Header */}
@@ -74,6 +104,7 @@ export default function App() {
         selectedTicker={selectedTicker}
         setSelectedTicker={setSelectedTicker}
         onOpenAIChat={() => setIsAIChatOpen(true)}
+        onLogout={handleLogout}
       />
 
       {/* Main Container */}
@@ -96,10 +127,15 @@ export default function App() {
                   <Activity className="w-5 h-5 text-emerald-400" />
                   <h2 className="text-lg font-black text-white">Live AI BUY/SELL Signals Stream</h2>
                 </div>
-                <span className="text-xs font-mono text-emerald-400 bg-emerald-950/60 border border-emerald-500/30 px-3 py-1 rounded-full flex items-center gap-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
-                  REALTIME SCANNER
-                </span>
+                {signalsAreDemo ? (
+                  <span className="text-xs font-mono text-amber-300 bg-amber-950/60 border border-amber-500/30 px-3 py-1 rounded-full">
+                    DEMO SIGNALS — not generated from market data
+                  </span>
+                ) : (
+                  <span className="text-xs font-mono text-emerald-400 bg-emerald-950/60 border border-emerald-500/30 px-3 py-1 rounded-full">
+                    LIVE SCANNER
+                  </span>
+                )}
               </div>
 
               <SignalList
@@ -115,11 +151,11 @@ export default function App() {
         {/* VIEW: ANGEL ONE BROKER CONNECTOR HUB */}
         {activeTab === "angelone" && (
           <AngelOneConnector
-            initialSymbol={selectedAngelSignal?.ticker || "NIFTY 24850 CALL"}
-            initialType={selectedAngelSignal?.type || "BUY"}
-            initialEntry={selectedAngelSignal?.entry || 142.50}
-            initialStopLoss={selectedAngelSignal?.stopLoss || 110.00}
-            initialTarget={selectedAngelSignal?.target1 || 190.00}
+            initialSymbol={selectedAngelSignal?.ticker}
+            initialType={selectedAngelSignal?.type}
+            initialEntry={selectedAngelSignal?.entry}
+            initialStopLoss={selectedAngelSignal?.stopLoss}
+            initialTarget={selectedAngelSignal?.target1}
             onShowToast={showToast}
           />
         )}
@@ -151,11 +187,11 @@ export default function App() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-2">
             <span className="font-bold text-white">TradeVisor AI</span>
-            <span>— Free Edition Replica</span>
+            <span>— private trading console</span>
           </div>
 
           <div className="text-gray-400 text-center md:text-right text-[11px]">
-            Powered by Gemini 3.6 Flash & TradingView PineScript Engine.
+            Charts, signals, backtests and calendar are demo data. Broker panels show real data only in Testnet/Live mode.
           </div>
         </div>
       </footer>

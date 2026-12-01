@@ -1,4 +1,14 @@
-export type AssetClass = "Crypto" | "Stocks" | "Forex" | "Commodities";
+export type AssetClass =
+  | "NSE F&O"
+  | "NSE Equity"
+  | "BSE Equity"
+  | "Indian Crypto"
+  | "Global Crypto"
+  | "Global Stocks"
+  | "Commodities"
+  | "Crypto"
+  | "Stocks"
+  | "Forex";
 
 export type SignalType = "BUY" | "SELL";
 

@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from "react";
 import { ChatMessage } from "../types";
+import { api, errorMessage } from "../lib/api";
 import { Bot, Send, X, Sparkles, User, RefreshCcw } from "lucide-react";
 
 interface AIChatDrawerProps {
@@ -47,17 +48,10 @@ export const AIChatDrawer: React.FC<AIChatDrawerProps> = ({
     setLoading(true);
 
     try {
-      const response = await fetch("/api/ai-chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message: currentPrompt,
-          currentTicker,
-        }),
+      const data = await api<{ reply: string }>("/api/ai-chat", {
+        body: { message: currentPrompt, currentTicker },
       });
-
-      const data = await response.json();
-      const aiReplyText = data.reply || "I have analyzed your request against TradeVisor AI market rules.";
+      const aiReplyText = data.reply;
 
       const aiMsg: ChatMessage = {
         id: `a-${Date.now()}`,
@@ -68,7 +62,15 @@ export const AIChatDrawer: React.FC<AIChatDrawerProps> = ({
 
       setMessages((prev) => [...prev, aiMsg]);
     } catch (err) {
-      console.error("Chat error:", err);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `e-${Date.now()}`,
+          sender: "ai",
+          text: `⚠ ${errorMessage(err)}`,
+          timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+        },
+      ]);
     } finally {
       setLoading(false);
     }
