@@ -5,6 +5,8 @@ Gemini-powered market commentary.
 
 ## Quick start (local)
 
+Needs Node.js 20.19+ (Node 24 LTS recommended; Node 20 is end-of-life). The Docker image uses Node 24.
+
 ```bash
 npm install
 cp .env.example .env
@@ -13,6 +15,11 @@ npm run hash-password            # paste the output into .env as APP_PASSWORD_HA
 npm run dev                      # http://localhost:3000
 npm test                         # order-flow tests against mocked brokers
 ```
+
+## Deploying
+
+See **[docs/DEPLOY.md](docs/DEPLOY.md)**: Docker Compose with Caddy (automatic HTTPS) on a static-IP server in Mumbai,
+broker IP allow-listing, a pre-live checklist, backups and updates.
 
 ## Production build
 
@@ -66,4 +73,12 @@ so sign-in will not work over plain HTTP.
 - Binance: One-way position mode only (Hedge Mode is refused). Stop-loss/take-profit need a MARKET entry.
 - Angel One: the stop-loss is skipped (with a warning) if the entry is not confirmed filled within 8 seconds.
   No 4-hour candles (Angel One's API has none). NSE holidays are not checked in the market-status badge.
-- Kill switch, order log and Angel One session are in memory and reset on restart.
+
+## Operations
+
+- **Database** (`DATA_DIR`, SQLite): every order, a one-year audit trail of events, the kill switch, sign-outs and the
+  encrypted Angel One session. The kill switch and today's session survive restarts; the trading mode always restarts in Paper.
+- **Alerts** (Telegram, optional): emergencies (stop-loss rejected, emergency close failed, server errors), kill switch,
+  daily-loss blocks, failed sign-ins, Angel One auto-login failures, and live orders. Configure `TELEGRAM_*` in `.env`.
+- **Health check**: `GET /healthz`. **Logs**: one JSON line per event on stdout.
+- Paper-trading positions are kept in memory and reset on restart (paper order history is kept).

@@ -4,6 +4,7 @@ import { formatOnGrid, isOnGrid, snap } from "./decimal";
 import { HttpError, log } from "./http";
 import { BinanceLiveEngine, type BinanceCredentials, type BinanceSymbolRules } from "./liveBrokerEngine";
 import { paperBinance, type OrderRecord } from "./paper";
+import { recentOrders, saveOrder } from "./store";
 import { assertDailyLoss, assertLeverage, assertOrderNotional } from "./risk";
 import {
   assertExpectedMode,
@@ -47,7 +48,24 @@ const orderLog: Record<TradingMode, OrderRecord[]> = { SIMULATION: [], TESTNET: 
 function record(mode: TradingMode, order: OrderRecord) {
   orderLog[mode].unshift(order);
   orderLog[mode] = orderLog[mode].slice(0, 200);
+  saveOrder(
+    {
+      broker: "binance",
+      mode,
+      source: order.source,
+      orderId: order.orderId,
+      symbol: order.symbol,
+      side: order.side,
+      type: order.type,
+      qty: order.executedQty || order.origQty,
+      price: order.avgPrice || order.price,
+      status: order.status,
+    },
+    order
+  );
 }
+
+const ordersFor = (mode: TradingMode) => recentOrders<OrderRecord>("binance", mode) ?? orderLog[mode];
 
 async function wrap<T>(status: number, prefix: string, fn: () => Promise<T>): Promise<T> {
   try {
@@ -152,7 +170,7 @@ export async function getBinanceOverview() {
     network: binanceNetworkFor(mode),
     configured: { mainnet: brokerConfig.binanceMainnet, testnet: brokerConfig.binanceTestnet },
     requireStopLoss: config.REQUIRE_STOP_LOSS && mode !== "SIMULATION",
-    orders: orderLog[mode],
+    orders: ordersFor(mode),
   };
   if (mode === "SIMULATION") {
     await refreshPaperMarks();

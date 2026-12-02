@@ -62,6 +62,13 @@ const schema = z
     ANGEL_SL_LIMIT_BUFFER_PCT: positiveNumber(1),
     // Where the daily Angel One instrument list is cached.
     INSTRUMENT_CACHE_DIR: z.preprocess(emptyToUndefined, z.string().default(".cache")),
+    // SQLite database (orders, audit trail, kill switch, sessions).
+    DATA_DIR: z.preprocess(emptyToUndefined, z.string().default("data")),
+
+    // Telegram alerts (optional)
+    TELEGRAM_BOT_TOKEN: optionalString,
+    TELEGRAM_CHAT_ID: optionalString,
+    ALERT_MIN_LEVEL: z.preprocess(emptyToUndefined, z.enum(["info", "warn", "critical"]).default("info")),
 
     // Paper trading starting balances
     PAPER_BALANCE_USDT: positiveNumber(10000),
@@ -84,6 +91,9 @@ const schema = z
         path: ["BINANCE_TESTNET_API_SECRET"],
         message: "Set both BINANCE_TESTNET_API_KEY and BINANCE_TESTNET_API_SECRET, or neither.",
       });
+    }
+    if (Boolean(c.TELEGRAM_BOT_TOKEN) !== Boolean(c.TELEGRAM_CHAT_ID)) {
+      ctx.addIssue({ code: "custom", path: ["TELEGRAM_CHAT_ID"], message: "Set both TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID, or neither." });
     }
     if (Boolean(c.ANGEL_CLIENT_CODE) !== Boolean(c.ANGEL_API_KEY)) {
       ctx.addIssue({ code: "custom", path: ["ANGEL_API_KEY"], message: "Set both ANGEL_CLIENT_CODE and ANGEL_API_KEY, or neither." });

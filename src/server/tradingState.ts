@@ -1,6 +1,7 @@
 import { config } from "./config";
 import { HttpError, log } from "./http";
 import type { AngelOneCredentials, BinanceCredentials, BinanceNetwork } from "./liveBrokerEngine";
+import { deleteState, getState, seal, setState, unseal } from "./store";
 
 /**
  * SIMULATION: paper trading only; no broker order is ever sent.
@@ -78,7 +79,29 @@ export function setKillSwitch(active: boolean, reason = "") {
   state.killSwitch = active;
   state.killSwitchReason = active ? reason || "Activated manually" : "";
   state.killSwitchAt = active ? new Date().toISOString() : null;
+  setState("killSwitch", getKillSwitch()); // survives restarts
   log("trading.kill_switch", { active, reason: state.killSwitchReason });
+}
+
+/**
+ * Restores durable state after the store opens. The trading mode is deliberately NOT restored:
+ * every start begins in SIMULATION. The kill switch IS restored, so a restart cannot lift it.
+ */
+export function restoreTradingState() {
+  const ks = getState<{ active: boolean; reason: string; at: string | null }>("killSwitch");
+  if (ks?.active) {
+    state.killSwitch = true;
+    state.killSwitchReason = ks.reason;
+    state.killSwitchAt = ks.at;
+  }
+  const sealed = getState<string>("angelSession");
+  if (sealed) {
+    const raw = unseal(sealed, config.SESSION_SECRET);
+    const s = raw ? (JSON.parse(raw) as AngelSession) : null;
+    if (s && s.day === istStartOfDay()) state.angelSession = s;
+    else deleteState("angelSession");
+  }
+  return { killSwitch: state.killSwitch, angelSession: Boolean(state.angelSession) };
 }
 
 export function assertKillSwitchOff() {
@@ -112,12 +135,16 @@ export function getAngelSession() {
   if (state.angelSession && state.angelSession.day !== istStartOfDay()) {
     log("angel.session_expired", { clientCode: state.angelSession.clientCode });
     state.angelSession = null;
+    deleteState("angelSession");
   }
   return state.angelSession;
 }
 
 export function setAngelSession(session: (Omit<AngelSession, "day"> & { day?: number }) | null) {
   state.angelSession = session ? { ...session, day: session.day ?? istStartOfDay() } : null;
+  // Tokens are stored encrypted so a restart during the day does not need a new TOTP.
+  if (state.angelSession) setState("angelSession", seal(JSON.stringify(state.angelSession), config.SESSION_SECRET));
+  else deleteState("angelSession");
   log(session ? "angel.connected" : "angel.disconnected", session ? { clientCode: session.clientCode } : {});
 }
 

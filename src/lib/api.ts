@@ -68,6 +68,7 @@ export interface TradingState {
   aiConfigured: boolean;
   requireStopLoss: boolean;
   instruments: { loaded: boolean; count: number; forDay: string | null };
+  alertsConfigured: boolean;
 }
 
 export interface AngelSessionInfo {

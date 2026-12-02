@@ -1,0 +1,12 @@
+# Caddy obtains and renews a Let's Encrypt certificate for $DOMAIN and proxies to the app.
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:3000
+	header {
+		-Server
+	}
+	log {
+		output stdout
+		format json
+	}
+}

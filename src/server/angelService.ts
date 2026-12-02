@@ -5,6 +5,7 @@ import { HttpError, log } from "./http";
 import { findByToken, findInstrument, searchInstruments, type Instrument } from "./instruments";
 import { AngelOneLiveEngine, type AngelOneCredentials, type AngelProductType } from "./liveBrokerEngine";
 import { paperAngel, type AngelOrderRecord } from "./paper";
+import { recentOrders, saveOrder } from "./store";
 import { assertDailyLoss, assertOrderNotional } from "./risk";
 import type { OrderContext } from "./binanceService";
 import { totp } from "./totp";
@@ -45,6 +46,24 @@ const isLive = (mode: TradingMode) => mode === "LIVE";
 
 // Orders placed through TradeVisor in LIVE mode (the broker order book is also shown).
 let liveOrderLog: AngelOrderRecord[] = [];
+
+function recordAngel(mode: TradingMode, order: AngelOrderRecord) {
+  saveOrder(
+    {
+      broker: "angelone",
+      mode,
+      source: order.source ?? "ui",
+      orderId: order.orderId,
+      symbol: order.symbol,
+      side: order.type,
+      type: order.orderType,
+      qty: order.qty,
+      price: order.price,
+      status: order.status,
+    },
+    order
+  );
+}
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function wrap<T>(status: number, prefix: string, fn: () => Promise<T>): Promise<T> {
@@ -215,7 +234,8 @@ export async function getAngelOverview() {
     };
   }
   if (!(await ensureAngelSession())) {
-    return { ...base, source: "broker" as const, needsLogin: true, funds: null, positions: [], orders: liveOrderLog };
+    const orders = recentOrders<AngelOrderRecord>("angelone", "LIVE") ?? liveOrderLog;
+    return { ...base, source: "broker" as const, needsLogin: true, funds: null, positions: [], orders };
   }
   const creds = angelCreds();
   const [funds, positions, orders] = await wrap(502, "Angel One sync failed", () =>
@@ -246,6 +266,7 @@ export async function placeAngelOrder(input: AngelOrderInput, ctx: OrderContext)
     assertOrderNotional("INR", input.price * input.qty);
     assertDailyLoss("INR", paperAngel.dailyPnl());
     const order = paperAngel.open({ ...input, symbol: inst?.symbol ?? input.symbol, price: input.price, source: ctx.source });
+    recordAngel(mode, order);
     log("order.angel.paper", { mode, source: ctx.source, orderId: order.orderId, symbol: order.symbol, qty: input.qty });
     const warnings = [
       ...(inst ? [] : ["Instrument list unavailable, so lot size and tick size were not checked."]),
@@ -297,6 +318,7 @@ export async function placeAngelOrder(input: AngelOrderInput, ctx: OrderContext)
     source: ctx.source,
   };
   liveOrderLog = [order, ...liveOrderLog].slice(0, 200);
+  recordAngel(mode, order);
   log("order.angel.result", { mode, orderId: res.orderId, status: res.status });
 
   const warnings: string[] = [];

@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build production image
+        run: docker build --tag tradevisor-ai:ci .
+      - name: Start container and check health
+        run: |
+          docker run -d --name tv -p 3000:3000 \
+            -e APP_PASSWORD_HASH='scrypt:16384:8:1:Y2lzYWx0:Y2loYXNo' \
+            -e SESSION_SECRET='ci-session-secret-that-is-long-enough-123' \
+            -e COOKIE_SECURE=false \
+            tradevisor-ai:ci
+          for i in $(seq 1 30); do
+            if curl -fs http://127.0.0.1:3000/healthz; then exit 0; fi
+            sleep 2
+          done
+          docker logs tv
+          exit 1

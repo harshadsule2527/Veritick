@@ -2,7 +2,7 @@ import express from "express";
 import helmet from "helmet";
 import path from "path";
 import { config } from "./src/server/config";
-import { authRouter, requireAuth, requireClientHeader } from "./src/server/auth";
+import { authRouter, requireAuth, requireClientHeader, restoreRevokedSessions } from "./src/server/auth";
 import { errorHandler, HttpError, log } from "./src/server/http";
 import { ensureAngelSession } from "./src/server/angelService";
 import { ensureInstruments } from "./src/server/instruments";
@@ -11,6 +11,8 @@ import { brokersRouter } from "./src/server/routes/brokers";
 import { marketRouter } from "./src/server/routes/market";
 import { tradingRouter } from "./src/server/routes/trading";
 import { webhooksRouter } from "./src/server/routes/webhooks";
+import { flush, initStore, storeReady } from "./src/server/store";
+import { restoreTradingState } from "./src/server/tradingState";
 
 const app = express();
 app.disable("x-powered-by");
@@ -40,8 +42,23 @@ app.use(
 );
 app.use(express.json({ limit: "100kb" }));
 
+// Request log: every state-changing API call and every failed request (polling GETs stay quiet).
+app.use("/api", (req, res, next) => {
+  const start = Date.now();
+  res.on("finish", () => {
+    if (req.method !== "GET" || res.statusCode >= 400) {
+      console.log(JSON.stringify({ ts: new Date().toISOString(), event: "http", method: req.method, path: req.originalUrl.split("?")[0], status: res.statusCode, ms: Date.now() - start, ip: req.ip }));
+    }
+  });
+  next();
+});
+
 // Unauthenticated: health check and webhooks (which use their own secret).
-app.get("/healthz", (_req, res) => res.json({ ok: true }));
+const startedAt = Date.now();
+app.get("/healthz", (_req, res) => {
+  const ok = storeReady();
+  res.status(ok ? 200 : 503).json({ ok, uptimeSeconds: Math.round((Date.now() - startedAt) / 1000) });
+});
 app.use("/api/webhooks", webhooksRouter);
 
 // Everything else under /api needs the owner session and the anti-CSRF header.
@@ -56,23 +73,31 @@ app.use("/api", (_req, _res, next) => next(new HttpError(404, "Not found.")));
 app.use("/api", errorHandler);
 
 async function startServer() {
+  // State first: the kill switch and sessions must be restored before any request is served.
+  const dbFile = await initStore(config.DATA_DIR);
+  const restored = restoreTradingState();
+  restoreRevokedSessions();
+
   if (!config.isProduction) {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({ server: { middlewareMode: true }, appType: "spa" });
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), "dist");
-    app.use(express.static(distPath, { index: false }));
+    app.use(express.static(distPath, { index: false, maxAge: "1h" }));
     app.get("*", (_req, res) => res.sendFile(path.join(distPath, "index.html")));
   }
   app.use(errorHandler);
 
-  app.listen(config.PORT, config.HOST, () => {
+  const server = app.listen(config.PORT, config.HOST, () => {
     log("server.started", {
       url: `http://${config.HOST}:${config.PORT}`,
       env: config.NODE_ENV,
       liveTradingEnabled: config.LIVE_TRADING_ENABLED,
       webhookTradingEnabled: config.WEBHOOK_TRADING_ENABLED,
+      killSwitch: restored.killSwitch,
+      angelSessionRestored: restored.angelSession,
+      db: dbFile,
     });
     // Warm the Angel One instrument list in the background (~40 MB, cached on disk per day).
     ensureInstruments().catch((err) => log("instruments.load_failed", { error: (err as Error).message }));
@@ -81,6 +106,36 @@ async function startServer() {
     keepAngelSession();
     setInterval(keepAngelSession, 5 * 60_000).unref();
   });
+
+  // Graceful shutdown (docker stop sends SIGTERM): stop accepting requests, let in-flight orders finish.
+  let stopping = false;
+  const shutdown = (signal: string) => {
+    if (stopping) return;
+    stopping = true;
+    log("server.stopping", { signal });
+    server.close(() => {
+      flush();
+      process.exit(0);
+    });
+    setTimeout(() => {
+      flush();
+      process.exit(0);
+    }, 15_000).unref();
+  };
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGINT", () => shutdown("SIGINT"));
 }
 
-startServer();
+process.on("unhandledRejection", (reason) => {
+  log("server.error", { kind: "unhandledRejection", error: reason instanceof Error ? reason.message : String(reason) });
+});
+process.on("uncaughtException", (err) => {
+  log("server.error", { kind: "uncaughtException", error: err.message });
+  // State may be inconsistent: exit and let the process manager restart cleanly.
+  setTimeout(() => process.exit(1), 1000).unref();
+});
+
+startServer().catch((err) => {
+  console.error("[startup] failed:", err);
+  process.exit(1);
+});

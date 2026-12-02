@@ -18,6 +18,7 @@ import {
   Zap,
 } from "lucide-react";
 import { api, errorMessage, type OrderResult, type TradingMode, type TradingState } from "../lib/api";
+import { ActivityLog } from "./ActivityLog";
 
 // ---------- API shapes ----------
 
@@ -577,6 +578,19 @@ export const BrokerCryptoConnector: React.FC<BrokerCryptoConnectorProps> = ({
                   Daily loss stop: {num(limits.maxDailyLoss.USDT)} USDT · ₹{num(limits.maxDailyLoss.INR)}
                 </span>
                 <span className="bg-gray-900 border border-gray-800 px-2.5 py-1 rounded-lg">Max leverage: {limits.maxLeverage}x</span>
+                {trading?.alertsConfigured ? (
+                  <button
+                    onClick={() => run("alert-test", () => api("/api/alerts/test", { body: {} }))}
+                    disabled={busy === "alert-test"}
+                    className="bg-gray-900 border border-gray-700 hover:border-gray-500 px-2.5 py-1 rounded-lg text-gray-300 cursor-pointer"
+                  >
+                    Send test alert
+                  </button>
+                ) : (
+                  <span className="bg-gray-900 border border-gray-800 px-2.5 py-1 rounded-lg text-gray-500" title="Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID on the server">
+                    Telegram alerts off
+                  </span>
+                )}
               </>
             )}
           </div>
@@ -1263,6 +1277,8 @@ export const BrokerCryptoConnector: React.FC<BrokerCryptoConnectorProps> = ({
           })}
         </div>
       )}
+
+      <ActivityLog />
 
       {/* ================= ANGEL ONE LOGIN ================= */}
       {angelLoginOpen && (

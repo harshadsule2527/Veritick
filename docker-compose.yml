@@ -1,0 +1,47 @@
+# Production stack: the app behind Caddy, which gets and renews the HTTPS certificate automatically.
+# Usage on the server:  DOMAIN=trade.example.com docker compose up -d --build
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      TRUST_PROXY: "true"
+      DATA_DIR: /app/data
+      INSTRUMENT_CACHE_DIR: /app/data/cache
+    volumes:
+      - tradevisor-data:/app/data
+    expose:
+      - "3000"
+    stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "10"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN to the hostname that points at this server}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  tradevisor-data:
+  caddy-data:
+  caddy-config:
