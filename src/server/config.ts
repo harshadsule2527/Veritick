@@ -29,7 +29,11 @@ const schema = z
 
     // AI
     GEMINI_API_KEY: optionalString,
-    GEMINI_MODEL: z.preprocess(emptyToUndefined, z.string().default("gemini-3.6-flash")),
+    // Tested on the free tier (Dec 2026): flash-lite models answer in 1–3 s; larger Flash models were slow or overloaded.
+    GEMINI_MODEL: z.preprocess(emptyToUndefined, z.string().default("gemini-3.5-flash-lite")),
+    // Tried in order when the main model is overloaded, rate-limited, retired or too slow.
+    GEMINI_FALLBACK_MODELS: z.preprocess(emptyToUndefined, z.string().default("gemini-3.1-flash-lite,gemini-3.8-flash")),
+    GEMINI_TIMEOUT_MS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(5000).max(300000).default(45000)),
 
     // Trading switches
     LIVE_TRADING_ENABLED: bool(false),

@@ -4,7 +4,8 @@ import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { TIMEFRAMES } from "../../data/watchlist";
 import { config } from "../config";
-import { asyncHandler, HttpError } from "../http";
+import { withModelFallback } from "../aiModels";
+import { asyncHandler, HttpError, log } from "../http";
 import { buildMarketContext, type MarketContext } from "../marketContext";
 
 const ai = config.GEMINI_API_KEY ? new GoogleGenAI({ apiKey: config.GEMINI_API_KEY }) : null;
@@ -12,6 +13,36 @@ const ai = config.GEMINI_API_KEY ? new GoogleGenAI({ apiKey: config.GEMINI_API_K
 function requireAi() {
   if (!ai) throw new HttpError(503, "AI is not configured on the server (GEMINI_API_KEY).");
   return ai;
+}
+
+const MODELS = [config.GEMINI_MODEL, ...config.GEMINI_FALLBACK_MODELS.split(",").map((m) => m.trim()).filter(Boolean)].filter(
+  (m, i, all) => all.indexOf(m) === i
+);
+
+/** One Gemini call, trying each configured model in turn. Returns the text and the model that answered. */
+async function generate(opts: { contents: string; systemInstruction?: string; json?: boolean; temperature: number }) {
+  const client = requireAi();
+  const { result, model, attempts } = await withModelFallback(
+    MODELS,
+    async (m, abortSignal) => {
+      const response = await client.models.generateContent({
+        model: m,
+        contents: opts.contents,
+        config: {
+          temperature: opts.temperature,
+          abortSignal,
+          ...(opts.systemInstruction ? { systemInstruction: opts.systemInstruction } : {}),
+          ...(opts.json ? { responseMimeType: "application/json" } : {}),
+        },
+      });
+      const text = response.text?.trim();
+      if (!text) throw new Error("empty response");
+      return text;
+    },
+    config.GEMINI_TIMEOUT_MS
+  );
+  if (attempts.length) log("ai.model_fallback", { used: model, failed: attempts });
+  return { text: result, model };
 }
 
 const aiLimiter = rateLimit({
@@ -96,7 +127,7 @@ aiRouter.post(
   "/ai-analysis",
   asyncHandler(async (req, res) => {
     const { ticker, timeframe } = analysisSchema.parse(req.body);
-    const client = requireAi();
+    requireAi();
 
     let ctx: MarketContext;
     try {
@@ -106,18 +137,13 @@ aiRouter.post(
       throw new HttpError(status, `AI analysis needs live market data, which is unavailable: ${(err as Error).message}`);
     }
 
-    let text: string | undefined;
+    let text: string;
+    let model: string;
     try {
-      const response = await client.models.generateContent({
-        model: config.GEMINI_MODEL,
-        contents: analysisPrompt(ctx),
-        config: { responseMimeType: "application/json", temperature: 0.2 },
-      });
-      text = response.text?.trim();
+      ({ text, model } = await generate({ contents: analysisPrompt(ctx), json: true, temperature: 0.2 }));
     } catch (err) {
       throw new HttpError(502, `AI analysis failed: ${(err as Error).message}`);
     }
-    if (!text) throw new HttpError(502, "AI analysis returned an empty response.");
     let data: any;
     try {
       data = JSON.parse(text);
@@ -133,6 +159,7 @@ aiRouter.post(
       grounded: true,
       market: { label: ctx.sym.label, symbol: ctx.sym.symbol, source: ctx.sym.source, tradable: ctx.sym.tradable, price: ctx.price, currency: ctx.currency, asOf: ctx.asOf },
       warnings: checkLevels(data, ctx.price),
+      model,
     });
   })
 );
@@ -141,7 +168,7 @@ aiRouter.post(
   "/ai-chat",
   asyncHandler(async (req, res) => {
     const { message, currentTicker } = chatSchema.parse(req.body);
-    const client = requireAi();
+    requireAi();
 
     let marketBlock: string;
     let grounded = false;
@@ -154,20 +181,16 @@ aiRouter.post(
     }
 
     try {
-      const chat = client.chats.create({
-        model: config.GEMINI_MODEL,
-        config: {
-          temperature: 0.3,
-          systemInstruction: `You are TradeVisor AI Assistant, a trading advisor for the account owner, covering Indian markets (NSE/BSE, F&O) via Angel One and crypto futures via Binance. Help with technical analysis, position sizing, stop-loss placement, risk management and TradingView PineScript. The user is looking at ${currentTicker}. Be concise and specific.
+      const { text, model } = await generate({
+        contents: message,
+        temperature: 0.3,
+        systemInstruction: `You are TradeVisor AI Assistant, a trading advisor for the account owner, covering Indian markets (NSE/BSE, F&O) via Angel One and crypto futures via Binance. Help with technical analysis, position sizing, stop-loss placement, risk management and TradingView PineScript. The user is looking at ${currentTicker}. Be concise and specific.
 
 ${marketBlock}
 
 ${RULES}`,
-        },
       });
-      const response = await chat.sendMessage({ message });
-      if (!response.text) throw new Error("empty response");
-      res.json({ success: true, reply: response.text, grounded });
+      res.json({ success: true, reply: text, grounded, model });
     } catch (err) {
       throw new HttpError(502, `AI chat failed: ${(err as Error).message}`);
     }
