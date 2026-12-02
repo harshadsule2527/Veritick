@@ -1,9 +1,275 @@
 @import "tailwindcss";
 
-/* Horizontally scrollable strips (watchlist, mobile nav) without a visible scrollbar. */
+/* Self-hosted: the production CSP only allows fonts from this origin. latin-ext carries the ₹ sign. */
+@import "@fontsource/ibm-plex-sans/latin-400.css";
+@import "@fontsource/ibm-plex-sans/latin-500.css";
+@import "@fontsource/ibm-plex-sans/latin-600.css";
+@import "@fontsource/ibm-plex-sans/latin-ext-400.css";
+@import "@fontsource/ibm-plex-sans/latin-ext-500.css";
+@import "@fontsource/ibm-plex-sans/latin-ext-600.css";
+@import "@fontsource/ibm-plex-mono/latin-400.css";
+@import "@fontsource/ibm-plex-mono/latin-500.css";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/*
+ * TradeVisor design tokens.
+ * The interface is ink on a cool canvas. Colour is reserved for information:
+ * market direction (up / down), warnings, and the trading mode.
+ */
+:root {
+  color-scheme: light;
+  --tv-canvas: #f3f4f6;
+  --tv-surface: #ffffff;
+  --tv-sunken: #f6f7f9;
+  --tv-raised: #ffffff;
+  --tv-hover: #eef0f3;
+  --tv-line: #e3e6ea;
+  --tv-line-strong: #c9ced6;
+  --tv-ink: #121417;
+  --tv-ink-2: #4b525d;
+  --tv-ink-3: #7b838f;
+  --tv-ink-inverse: #ffffff;
+  --tv-up: #0a7f53;
+  --tv-up-soft: #e3f4ec;
+  --tv-down: #c8323a;
+  --tv-down-soft: #fbe9ea;
+  --tv-warn: #9a5b00;
+  --tv-warn-soft: #fbf0dc;
+  --tv-live: #d0272f;
+  --tv-focus: #121417;
+  /* Chart series: distinct from up/down so indicators never read as P&L. */
+  --tv-series-1: #2f62d0;
+  --tv-series-2: #b0337b;
+  --tv-series-3: #7458c0;
+  --tv-series-4: #c4741d;
+  --tv-series-5: #8a929d;
+  --tv-grid: #edf0f3;
+  --tv-shadow-pop: 0 1px 2px rgb(16 18 22 / 0.06), 0 8px 24px rgb(16 18 22 / 0.12);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --tv-canvas: #0f1114;
+  --tv-surface: #16191d;
+  --tv-sunken: #121417;
+  --tv-raised: #1c2025;
+  --tv-hover: #1f2329;
+  --tv-line: #262a31;
+  --tv-line-strong: #363b44;
+  --tv-ink: #eceef1;
+  --tv-ink-2: #a6adb7;
+  --tv-ink-3: #717983;
+  --tv-ink-inverse: #121417;
+  --tv-up: #34b97f;
+  --tv-up-soft: #12271e;
+  --tv-down: #f0625f;
+  --tv-down-soft: #2c1617;
+  --tv-warn: #e3a645;
+  --tv-warn-soft: #2a2112;
+  --tv-live: #f04a4f;
+  --tv-focus: #eceef1;
+  --tv-series-1: #6f9bff;
+  --tv-series-2: #e46fb2;
+  --tv-series-3: #a78cf0;
+  --tv-series-4: #e99a46;
+  --tv-series-5: #7d858f;
+  --tv-grid: #1e2227;
+  --tv-shadow-pop: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 32px rgb(0 0 0 / 0.5);
+}
+
+@theme inline {
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
+
+  --color-canvas: var(--tv-canvas);
+  --color-surface: var(--tv-surface);
+  --color-sunken: var(--tv-sunken);
+  --color-raised: var(--tv-raised);
+  --color-hover: var(--tv-hover);
+  --color-line: var(--tv-line);
+  --color-line-strong: var(--tv-line-strong);
+  --color-ink: var(--tv-ink);
+  --color-ink-2: var(--tv-ink-2);
+  --color-ink-3: var(--tv-ink-3);
+  --color-ink-inverse: var(--tv-ink-inverse);
+  --color-up: var(--tv-up);
+  --color-up-soft: var(--tv-up-soft);
+  --color-down: var(--tv-down);
+  --color-down-soft: var(--tv-down-soft);
+  --color-warn: var(--tv-warn);
+  --color-warn-soft: var(--tv-warn-soft);
+  --color-live: var(--tv-live);
+
+  /* Type scale for a dense app UI (14px base). */
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.125rem;
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base: 0.875rem;
+  --text-base--line-height: 1.375rem;
+  --text-md: 1rem;
+  --text-md--line-height: 1.5rem;
+  --text-lg: 1.25rem;
+  --text-lg--line-height: 1.75rem;
+  --text-xl: 1.625rem;
+  --text-xl--line-height: 2rem;
+  --text-2xl: 2rem;
+  --text-2xl--line-height: 2.25rem;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+
+  --shadow-pop: var(--tv-shadow-pop);
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-canvas text-ink font-sans text-base antialiased;
+    font-feature-settings: "ss01" off;
+  }
+  ::selection {
+    background: var(--tv-ink);
+    color: var(--tv-ink-inverse);
+  }
+  :focus-visible {
+    outline: 2px solid var(--tv-focus);
+    outline-offset: 2px;
+  }
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  summary {
+    cursor: pointer;
+  }
+  /* Numbers line up in columns everywhere. */
+  .num {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum";
+  }
+  input[type="number"]::-webkit-outer-spin-button,
+  input[type="number"]::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  input[type="number"] {
+    -moz-appearance: textfield;
+  }
+}
+
+@layer components {
+  /* Data tables: shared by positions, orders, signals, trades. */
+  .tv-table {
+    @apply w-full border-collapse text-left text-sm;
+    font-variant-numeric: tabular-nums;
+  }
+  .tv-table th {
+    @apply h-9 px-3 text-xs font-medium whitespace-nowrap text-ink-3 border-b border-line bg-surface;
+  }
+  .tv-table td {
+    @apply h-11 px-3 whitespace-nowrap border-b border-line text-ink-2;
+  }
+  .tv-table tbody tr:last-child td {
+    @apply border-b-0;
+  }
+  .tv-table tbody tr {
+    @apply transition-colors duration-100;
+  }
+  .tv-table tbody tr:hover td {
+    @apply bg-sunken;
+  }
+  .tv-table .is-num {
+    @apply text-right;
+  }
+  /* Row actions stay reachable when a wide table scrolls sideways. */
+  .tv-table .is-sticky {
+    position: sticky;
+    right: 0;
+    background: var(--tv-surface);
+    box-shadow: inset 1px 0 0 var(--tv-line);
+  }
+}
+
+/* Horizontally scrollable strips (watchlist) without a visible scrollbar. */
 .no-scrollbar {
   scrollbar-width: none;
 }
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+/* Quiet scrollbars inside panels. */
+.tv-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--tv-line-strong) transparent;
+}
+
+@keyframes tv-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes tv-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes tv-slide-in {
+  from {
+    transform: translateX(16px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes tv-shimmer {
+  0% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.55;
+  }
+}
+.tv-fade-in {
+  animation: tv-fade-in 140ms ease-out;
+}
+.tv-pop-in {
+  animation: tv-pop-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.tv-slide-in {
+  animation: tv-slide-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.tv-skeleton {
+  @apply bg-hover rounded-md;
+  animation: tv-shimmer 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
 }

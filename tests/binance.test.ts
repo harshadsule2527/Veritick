@@ -19,6 +19,7 @@ let algoFails: string | null;
 let closeFails: string | null;
 let incomeToday: number;
 let markPrice: string;
+let omitAvgPrice: boolean;
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 
@@ -69,8 +70,10 @@ function fakeBinance(input: string | URL | Request, init?: RequestInit) {
       } else {
         positions = [];
       }
-      return json({ orderId: 42, symbol: params.symbol, side: params.side, type: params.type, origQty: qty, executedQty: qty, avgPrice: "60000", status: "FILLED" });
+      return json({ orderId: 42, symbol: params.symbol, side: params.side, type: params.type, origQty: qty, executedQty: qty, avgPrice: omitAvgPrice ? "0" : "60000", status: "FILLED" });
     }
+    case "GET /fapi/v1/order":
+      return json({ orderId: Number(params.orderId), symbol: params.symbol, executedQty: "0.002", avgPrice: "60012.5", status: "FILLED" });
     case "POST /fapi/v1/algoOrder":
       if (algoFails && params.type === "STOP_MARKET") return json({ code: -2021, msg: algoFails }, 400);
       return json({ algoId: 7, algoStatus: "NEW" });
@@ -113,6 +116,7 @@ beforeEach(() => {
   closeFails = null;
   incomeToday = 0;
   markPrice = "60000";
+  omitAvgPrice = false;
   vi.stubGlobal("fetch", vi.fn(fakeBinance));
   setKillSwitch(false);
   setMode("LIVE");
@@ -199,6 +203,13 @@ describe("Binance live orders", () => {
     await placeBinanceOrder(order(), { ...ctx, expectedMode: "TESTNET" });
     const hosts = new Set(calls.map((c) => c.host));
     expect(hosts).toEqual(new Set(["testnet.binancefuture.com"]));
+  });
+
+  it("looks up the fill price when the order response reports avgPrice 0", async () => {
+    omitAvgPrice = true;
+    const res = await placeBinanceOrder(order(), ctx);
+    expect(res.order.avgPrice).toBe(60012.5);
+    expect(sent("/fapi/v1/order", "GET")[0].params.orderId).toBe("42");
   });
 
   it("rejects an order whose expected mode differs from the server's", async () => {

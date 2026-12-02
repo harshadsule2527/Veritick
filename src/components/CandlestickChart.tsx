@@ -1,7 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, RefreshCw, Zap } from "lucide-react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ScanSearch } from "lucide-react";
 import { api, errorMessage } from "../lib/api";
 import { timeframesFor, watchItem, type MarketSource, type Timeframe } from "../data/watchlist";
+import { clock, fixed, MINUS } from "../lib/format";
+import { Button, EmptyState, Segmented, Skeleton, Spinner, ToggleChip } from "./ui";
 
 interface Candle {
   t: number;
@@ -30,11 +32,13 @@ interface CandlestickChartProps {
   onAnalyzeTicker?: (ticker: string) => void;
 }
 
-const W = 800;
-const H = 320;
-const PAD_L = 8;
-const PAD_R = 70;
-const PAD_Y = 16;
+const PAD_L = 4;
+const PAD_R = 72;
+const PAD_Y = 14;
+const UP = "var(--tv-up)";
+const DOWN = "var(--tv-down)";
+const GRID = "var(--tv-grid)";
+const AXIS = "var(--tv-ink-3)";
 
 function heikinAshi(cs: Candle[]): Candle[] {
   const out: Candle[] = [];
@@ -48,6 +52,19 @@ function heikinAshi(cs: Candle[]): Candle[] {
 
 const decimalsFor = (p: number) => (p >= 1000 ? 2 : p >= 1 ? 2 : p >= 0.01 ? 4 : 6);
 
+/** Width of the chart area in CSS pixels, so the SVG draws at 1:1 instead of scaling text. */
+function useWidth<T extends HTMLElement>() {
+  const [node, setNode] = useState<T | null>(null);
+  const [width, setWidth] = useState(800);
+  useLayoutEffect(() => {
+    if (!node) return;
+    const ro = new ResizeObserver(([e]) => setWidth(Math.max(280, Math.round(e.contentRect.width))));
+    ro.observe(node);
+    return () => ro.disconnect();
+  }, [node]);
+  return [setNode, width] as const;
+}
+
 export const CandlestickChart: React.FC<CandlestickChartProps> = ({ ticker, timeframe, setTimeframe, onAnalyzeTicker }) => {
   const [data, setData] = useState<CandleResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -55,6 +72,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({ ticker, time
   const [hover, setHover] = useState<number | null>(null);
   const [chartType, setChartType] = useState<"candles" | "heikinAshi" | "line">("candles");
   const [show, setShow] = useState({ signals: true, ema: true, bands: false, rsi: true, macd: false });
+  const [boxRef, W] = useWidth<HTMLDivElement>();
 
   const source = watchItem(ticker)?.source ?? data?.symbol.source ?? "binance";
   const allowed = timeframesFor(source);
@@ -82,169 +100,201 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({ ticker, time
   }, [load, tf]);
 
   const candles = useMemo(() => (data ? (chartType === "heikinAshi" ? heikinAshi(data.candles) : data.candles) : []), [data, chartType]);
+  const label = watchItem(ticker)?.label ?? data?.symbol.label ?? ticker;
 
-  if (!data) {
+  const toolbar = (
+    <div className="flex flex-wrap items-center gap-2">
+      <Segmented
+        size="sm"
+        label="Chart type"
+        value={chartType}
+        onChange={setChartType}
+        options={[
+          { value: "candles", label: "Candles" },
+          { value: "heikinAshi", label: "Heikin-Ashi" },
+          { value: "line", label: "Line" },
+        ]}
+      />
+      <Segmented size="sm" label="Timeframe" value={tf} onChange={setTimeframe} options={allowed.map((t) => ({ value: t, label: t }))} />
+      {onAnalyzeTicker && (
+        <Button size="sm" variant="primary" icon={<ScanSearch className="size-3.5" />} onClick={() => onAnalyzeTicker(ticker)}>
+          Analyse with AI
+        </Button>
+      )}
+    </div>
+  );
+
+  // ----- Loading / error before the first candles arrive -----
+  if (!data || candles.length === 0) {
     return (
-      <div className="bg-[#0e121b] border border-gray-800 rounded-2xl p-6 min-h-[420px] flex items-center justify-center text-sm">
-        {error ? (
-          <div className="flex items-start gap-3 text-amber-200 max-w-lg">
-            <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-bold">No chart data for {watchItem(ticker)?.label ?? ticker}</p>
-              <p className="text-xs text-amber-200/80 mt-1">{error}</p>
-              <button onClick={load} className="mt-3 text-xs text-emerald-400 hover:underline cursor-pointer">
-                Try again
-              </button>
-            </div>
+      <section className="rounded-lg border border-line bg-surface" aria-busy={!error}>
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-line px-4 py-4">
+          <div>
+            <p className="text-sm font-medium text-ink">{label}</p>
+            {error ? <p className="mt-1 text-sm text-ink-3">No data</p> : <Skeleton className="mt-2 h-8 w-44" />}
           </div>
-        ) : (
-          <span className="flex items-center gap-2 text-gray-400">
-            <RefreshCw className="w-4 h-4 animate-spin" /> Loading live candles…
-          </span>
-        )}
-      </div>
+          {toolbar}
+        </div>
+        <div ref={boxRef} className="flex min-h-[380px] items-center justify-center">
+          {error ? (
+            <EmptyState title={`Couldn’t load ${label} candles`} action={<Button onClick={load}>Try again</Button>}>
+              {error}
+            </EmptyState>
+          ) : (
+            <span className="flex items-center gap-2 text-sm text-ink-3">
+              <Spinner /> Loading candles…
+            </span>
+          )}
+        </div>
+      </section>
     );
   }
 
+  const H = W < 640 ? 260 : 380;
   const ind = data.indicators;
   const n = candles.length;
   const idx = hover ?? n - 1;
   const cur = candles[idx];
   const prev = candles[idx - 1];
-  const change = prev ? ((cur.c - prev.c) / prev.c) * 100 : 0;
+  const change = prev ? cur.c - prev.c : 0;
+  const changePct = prev ? (change / prev.c) * 100 : 0;
   const d = decimalsFor(cur.c);
-  const fmtP = (v: number) => v.toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d });
+  const fmtP = (v: number) => fixed(v, d);
   const currency = data.symbol.source === "angel" ? "₹" : "";
+  const last = candles[n - 1];
+  const lastUp = n > 1 ? last.c >= candles[n - 2].c : true;
 
   const levels = candles.flatMap((c) => [c.h, c.l]);
   if (show.bands) levels.push(...(ind.bbUpper.filter((v) => v !== null) as number[]), ...(ind.bbLower.filter((v) => v !== null) as number[]));
   const min = Math.min(...levels);
   const max = Math.max(...levels);
   const range = max - min || 1;
-  const x = (i: number) => PAD_L + (i + 0.5) * ((W - PAD_L - PAD_R) / n);
+  const step = (W - PAD_L - PAD_R) / n;
+  const x = (i: number) => PAD_L + (i + 0.5) * step;
   const y = (p: number) => PAD_Y + (1 - (p - min) / range) * (H - 2 * PAD_Y);
-  const bodyW = Math.max(1.5, ((W - PAD_L - PAD_R) / n) * 0.65);
+  const bodyW = Math.max(1.5, step * 0.62);
   const path = (vals: (number | null)[], fy: (v: number) => number) =>
-    vals.reduce((acc, v, i) => (v === null ? acc : `${acc}${acc && vals[i - 1] !== null ? " L" : " M"} ${x(i)} ${fy(v)}`), "");
+    vals.reduce((acc, v, i) => (v === null ? acc : `${acc}${acc && vals[i - 1] !== null ? " L" : " M"} ${x(i).toFixed(1)} ${fy(v).toFixed(1)}`), "");
   const timeLabel = (t: number) =>
     new Date(t).toLocaleString([], tf === "1D" ? { month: "short", day: "2-digit" } : { month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" });
   const signalAt = new Map(data.signals.map((s) => [s.t, s]));
 
-  const Toggle = ({ k, label, tone }: { k: keyof typeof show; label: string; tone: string }) => (
-    <button
-      onClick={() => setShow((s) => ({ ...s, [k]: !s[k] }))}
-      aria-pressed={show[k]}
-      className={`px-2.5 py-1 rounded-md border text-xs cursor-pointer ${show[k] ? tone : "bg-gray-900 border-gray-800 text-gray-400"}`}
-    >
-      {label}
-    </button>
-  );
+  const onPointer = (e: React.PointerEvent<SVGSVGElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const i = Math.floor((e.clientX - r.left - PAD_L) / step);
+    setHover(i >= 0 && i < n ? i : null);
+  };
 
   return (
-    <div className="bg-[#0e121b] border border-gray-800 rounded-2xl overflow-hidden shadow-2xl flex flex-col">
-      <div className="bg-[#0b0e14] px-4 py-3 border-b border-gray-800/80 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="text-lg font-black text-white font-mono">{data.symbol.label}</span>
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-gray-800 text-gray-300">
-              {data.symbol.source === "angel" ? `Angel One · ${data.symbol.exchange}` : "Binance futures"}
+    <section className="rounded-lg border border-line bg-surface" aria-label={`${label} chart`}>
+      {/* Quote header */}
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4 px-4 pt-4">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 text-sm">
+            <h1 className="font-semibold text-ink">{data.symbol.label}</h1>
+            <span className="text-ink-3">{data.symbol.source === "angel" ? `Angel One, ${data.symbol.exchange}` : "Binance USDT-M futures"}</span>
+            {loading && <Spinner className="size-3.5 text-ink-3" />}
+          </div>
+          <div className="mt-1 flex flex-wrap items-baseline gap-x-3">
+            <span className="num text-2xl font-semibold tracking-[-0.02em] text-ink">
+              {currency}
+              {fmtP(cur.c)}
             </span>
-            {loading && <RefreshCw className="w-3.5 h-3.5 text-gray-500 animate-spin" />}
-          </div>
-          <div className="flex flex-wrap items-center gap-3 text-xs font-mono text-gray-300 mt-0.5">
-            <span className="text-gray-500">{timeLabel(cur.t)}</span>
-            <span>O <strong className="text-white">{fmtP(cur.o)}</strong></span>
-            <span>H <strong className="text-emerald-400">{fmtP(cur.h)}</strong></span>
-            <span>L <strong className="text-rose-400">{fmtP(cur.l)}</strong></span>
-            <span>C <strong className="text-white">{currency}{fmtP(cur.c)}</strong></span>
-            <span className={change >= 0 ? "text-emerald-400" : "text-rose-400"}>
-              {change >= 0 ? "+" : ""}
-              {change.toFixed(2)}%
+            <span className={`num text-sm font-medium ${change >= 0 ? "text-up" : "text-down"}`}>
+              {change >= 0 ? "+" : MINUS}
+              {fmtP(Math.abs(change))} ({change >= 0 ? "+" : MINUS}
+              {Math.abs(changePct).toFixed(2)}%)
             </span>
-            {idx === n - 1 && data.formingLast && <span className="text-[10px] text-gray-500">(candle forming)</span>}
           </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="bg-gray-900 border border-gray-800 rounded-lg p-1 flex items-center gap-1 text-xs">
-            {(["candles", "heikinAshi", "line"] as const).map((t) => (
-              <button
-                key={t}
-                onClick={() => setChartType(t)}
-                className={`px-2 py-1 rounded cursor-pointer ${chartType === t ? "bg-emerald-500 text-gray-950 font-bold" : "text-gray-400 hover:text-white"}`}
-              >
-                {t === "candles" ? "Candles" : t === "heikinAshi" ? "Heikin-Ashi" : "Line"}
-              </button>
+          <dl className="num mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-3">
+            <div className="flex gap-1.5">
+              <dt>{hover !== null ? "Candle" : idx === n - 1 && data.formingLast ? "Forming" : "Last"}</dt>
+              <dd className="text-ink-2">{timeLabel(cur.t)}</dd>
+            </div>
+            {(
+              [
+                ["Open", cur.o],
+                ["High", cur.h],
+                ["Low", cur.l],
+                ["Close", cur.c],
+              ] as const
+            ).map(([k, v]) => (
+              <div key={k} className="flex gap-1.5">
+                <dt>{k}</dt>
+                <dd className="text-ink-2">{fmtP(v)}</dd>
+              </div>
             ))}
-          </div>
-          <div className="bg-gray-900 border border-gray-800 rounded-lg p-1 flex items-center gap-1 text-xs font-mono">
-            {allowed.map((t) => (
-              <button
-                key={t}
-                onClick={() => setTimeframe(t)}
-                className={`px-2 py-1 rounded cursor-pointer ${tf === t ? "bg-blue-600 text-white font-bold" : "text-gray-400 hover:text-white"}`}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
-          {onAnalyzeTicker && (
-            <button
-              onClick={() => onAnalyzeTicker(ticker)}
-              className="flex items-center gap-1.5 bg-gradient-to-r from-emerald-500 to-teal-600 text-gray-950 font-black px-3 py-1.5 rounded-lg text-xs cursor-pointer"
-            >
-              <Zap className="w-3.5 h-3.5" /> AI analysis
-            </button>
-          )}
+          </dl>
         </div>
+        {toolbar}
       </div>
 
-      <div className="bg-[#0a0d13] border-b border-gray-800/60 px-4 py-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <Toggle k="signals" label="Strategy signals" tone="bg-emerald-950/60 border-emerald-500/50 text-emerald-300" />
-          <Toggle k="ema" label="EMA 20 / 50" tone="bg-blue-950/60 border-blue-500/50 text-blue-300" />
-          <Toggle k="bands" label="Bollinger" tone="bg-purple-950/60 border-purple-500/50 text-purple-300" />
-          <Toggle k="rsi" label="RSI 14" tone="bg-amber-950/60 border-amber-500/50 text-amber-300" />
-          <Toggle k="macd" label="MACD" tone="bg-cyan-950/60 border-cyan-500/50 text-cyan-300" />
+      {/* Overlays */}
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-y border-line px-3 py-1.5">
+        <div className="flex flex-wrap items-center gap-0.5">
+          <ToggleChip pressed={show.signals} onChange={(v) => setShow((s) => ({ ...s, signals: v }))} swatch={UP}>
+            Strategy signals
+          </ToggleChip>
+          <ToggleChip pressed={show.ema} onChange={(v) => setShow((s) => ({ ...s, ema: v }))} swatch="var(--tv-series-1)">
+            EMA 20 / 50
+          </ToggleChip>
+          <ToggleChip pressed={show.bands} onChange={(v) => setShow((s) => ({ ...s, bands: v }))} swatch="var(--tv-series-5)">
+            Bollinger
+          </ToggleChip>
+          <ToggleChip pressed={show.rsi} onChange={(v) => setShow((s) => ({ ...s, rsi: v }))} swatch="var(--tv-series-3)">
+            RSI 14
+          </ToggleChip>
+          <ToggleChip pressed={show.macd} onChange={(v) => setShow((s) => ({ ...s, macd: v }))} swatch="var(--tv-series-1)">
+            MACD
+          </ToggleChip>
         </div>
-        <span className="text-[11px] font-mono text-gray-500">
-          Updated {new Date(data.asOf).toLocaleTimeString()} {error && <span className="text-amber-300">· refresh failed: {error}</span>}
+        <span className="px-1 text-xs text-ink-3">
+          Updated {clock(data.asOf, true)}
+          {error && <span className="text-warn"> · refresh failed: {error}</span>}
         </span>
       </div>
 
-      <div className="relative p-2 bg-[#090b10]">
-        <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto" onMouseLeave={() => setHover(null)} role="img" aria-label={`${data.symbol.label} ${tf} price chart`}>
+      <div ref={boxRef} className="relative select-none px-1 pt-2">
+        <svg
+          width={W}
+          height={H}
+          viewBox={`0 0 ${W} ${H}`}
+          className="block max-w-full touch-pan-y"
+          onPointerMove={onPointer}
+          onPointerLeave={() => setHover(null)}
+          role="img"
+          aria-label={`${data.symbol.label} ${tf} price chart`}
+        >
           {[0, 0.25, 0.5, 0.75, 1].map((p) => {
-            const price = min + range * p;
+            const pr = min + range * p;
             return (
               <g key={p}>
-                <line x1={PAD_L} y1={y(price)} x2={W - PAD_R} y2={y(price)} stroke="#1f293d" strokeDasharray="4 4" />
-                <text x={W - PAD_R + 4} y={y(price) + 3} fill="#6b7280" fontSize="10" fontFamily="monospace">
-                  {fmtP(price)}
+                <line x1={PAD_L} y1={y(pr)} x2={W - PAD_R} y2={y(pr)} stroke={GRID} />
+                <text x={W - PAD_R + 8} y={y(pr) + 3.5} fill={AXIS} fontSize="11" className="num">
+                  {fmtP(pr)}
                 </text>
               </g>
             );
           })}
 
           {show.bands && (
-            <g opacity="0.7">
-              <path d={path(ind.bbUpper, y)} fill="none" stroke="#a855f7" strokeWidth="1" />
-              <path d={path(ind.bbLower, y)} fill="none" stroke="#a855f7" strokeWidth="1" />
+            <g>
+              <path d={path(ind.bbUpper, y)} fill="none" stroke="var(--tv-series-5)" strokeWidth="1" />
+              <path d={path(ind.bbLower, y)} fill="none" stroke="var(--tv-series-5)" strokeWidth="1" />
             </g>
           )}
           {show.ema && (
             <g>
-              <path d={path(ind.ema20, y)} fill="none" stroke="#10b981" strokeWidth="1.6" />
-              <path d={path(ind.ema50, y)} fill="none" stroke="#3b82f6" strokeWidth="1.4" strokeDasharray="4 3" />
+              <path d={path(ind.ema20, y)} fill="none" stroke="var(--tv-series-1)" strokeWidth="1.5" />
+              <path d={path(ind.ema50, y)} fill="none" stroke="var(--tv-series-2)" strokeWidth="1.25" />
             </g>
           )}
 
           {chartType === "line" ? (
-            <path d={path(candles.map((c) => c.c), y)} fill="none" stroke="#10b981" strokeWidth="2" />
+            <path d={path(candles.map((c) => c.c), y)} fill="none" stroke="var(--tv-ink)" strokeWidth="1.75" />
           ) : (
             candles.map((c, i) => {
-              const up = c.c >= c.o;
-              const color = up ? "#10b981" : "#f43f5e";
+              const color = c.c >= c.o ? UP : DOWN;
               return (
                 <g key={c.t}>
                   <line x1={x(i)} y1={y(c.h)} x2={x(i)} y2={y(c.l)} stroke={color} strokeWidth="1" />
@@ -259,83 +309,96 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({ ticker, time
               const s = signalAt.get(c.t);
               if (!s) return null;
               const buy = s.type === "BUY";
-              const yy = buy ? y(c.l) + 14 : y(c.h) - 14;
+              const yy = buy ? y(c.l) + 12 : y(c.h) - 12;
               return (
                 <g key={`s-${c.t}`}>
                   <polygon
-                    points={buy ? `${x(i)},${yy - 8} ${x(i) - 6},${yy + 2} ${x(i) + 6},${yy + 2}` : `${x(i)},${yy + 8} ${x(i) - 6},${yy - 2} ${x(i) + 6},${yy - 2}`}
-                    fill={buy ? "#10b981" : "#f43f5e"}
+                    points={buy ? `${x(i)},${yy - 6} ${x(i) - 5},${yy + 3} ${x(i) + 5},${yy + 3}` : `${x(i)},${yy + 6} ${x(i) - 5},${yy - 3} ${x(i) + 5},${yy - 3}`}
+                    fill={buy ? UP : DOWN}
                   />
-                  <text x={x(i)} y={buy ? yy + 14 : yy - 8} fill={buy ? "#10b981" : "#f43f5e"} fontSize="9" fontWeight="bold" textAnchor="middle" fontFamily="monospace">
-                    {s.type}
+                  <text x={x(i)} y={buy ? yy + 15 : yy - 9} fill={buy ? UP : DOWN} fontSize="10" fontWeight="600" textAnchor="middle">
+                    {buy ? "Buy" : "Sell"}
                   </text>
                 </g>
               );
             })}
 
-          {hover !== null && <line x1={x(hover)} y1={PAD_Y} x2={x(hover)} y2={H - PAD_Y} stroke="#4b5563" strokeDasharray="2 3" />}
+          {/* Last price marker */}
+          <line x1={PAD_L} x2={W - PAD_R} y1={y(last.c)} y2={y(last.c)} stroke={lastUp ? UP : DOWN} strokeDasharray="2 3" strokeWidth="1" opacity="0.7" />
+          <rect x={W - PAD_R + 2} y={y(last.c) - 9} width={PAD_R - 4} height={18} rx="3" fill={lastUp ? UP : DOWN} />
+          <text x={W - PAD_R + 8} y={y(last.c) + 4} fill="#fff" fontSize="11" fontWeight="500" className="num">
+            {fmtP(last.c)}
+          </text>
 
-          {/* Hover targets */}
-          {candles.map((c, i) => (
-            <rect
-              key={`h-${c.t}`}
-              x={x(i) - (W - PAD_L - PAD_R) / n / 2}
-              y={0}
-              width={(W - PAD_L - PAD_R) / n}
-              height={H}
-              fill="transparent"
-              onMouseEnter={() => setHover(i)}
-            />
-          ))}
+          {hover !== null && <line x1={x(hover)} y1={PAD_Y - 6} x2={x(hover)} y2={H - PAD_Y + 6} stroke="var(--tv-ink-3)" strokeDasharray="2 3" />}
         </svg>
-        <div className="flex justify-between text-[10px] font-mono text-gray-500 px-2">
+        <div className="num flex justify-between px-1 pb-1 text-xs text-ink-3" style={{ paddingRight: PAD_R }}>
           <span>{timeLabel(candles[0].t)}</span>
-          <span>{timeLabel(candles[Math.floor(n / 2)].t)}</span>
+          <span className="hidden sm:inline">{timeLabel(candles[Math.floor(n / 2)].t)}</span>
           <span>{timeLabel(candles[n - 1].t)}</span>
         </div>
 
         {show.rsi && (
-          <div className="mt-2 pt-2 border-t border-gray-800 p-2">
-            <div className="flex items-center justify-between text-[11px] font-mono text-gray-400 mb-1">
-              <span className="text-amber-400 font-bold">RSI 14</span>
-              <span>
-                <strong className="text-white">{ind.rsi[idx]?.toFixed(1) ?? "—"}</strong>
-              </span>
+          <div className="border-t border-line pt-2">
+            <div className="flex items-center justify-between px-2 text-xs">
+              <span className="font-medium text-ink-2">RSI 14</span>
+              <span className="num font-medium text-ink">{ind.rsi[idx]?.toFixed(1) ?? "—"}</span>
             </div>
-            <svg viewBox={`0 0 ${W} 60`} className="w-full h-14">
+            <svg width={W} height={64} viewBox={`0 0 ${W} 64`} className="block max-w-full" aria-hidden>
+              <rect x={PAD_L} y={62 - 70 * 0.6} width={W - PAD_L - PAD_R} height={40 * 0.6} fill="var(--tv-series-3)" opacity="0.06" />
               {[30, 70].map((lvl) => (
-                <line key={lvl} x1={PAD_L} x2={W - PAD_R} y1={60 - lvl * 0.6} y2={60 - lvl * 0.6} stroke="#eab308" strokeDasharray="3 3" opacity="0.35" />
+                <g key={lvl}>
+                  <line x1={PAD_L} x2={W - PAD_R} y1={62 - lvl * 0.6} y2={62 - lvl * 0.6} stroke={GRID} />
+                  <text x={W - PAD_R + 8} y={62 - lvl * 0.6 + 3.5} fill={AXIS} fontSize="11" className="num">
+                    {lvl}
+                  </text>
+                </g>
               ))}
-              <path d={path(ind.rsi, (v) => 60 - v * 0.6)} fill="none" stroke="#eab308" strokeWidth="1.5" />
+              <path d={path(ind.rsi, (v) => 62 - v * 0.6)} fill="none" stroke="var(--tv-series-3)" strokeWidth="1.5" />
             </svg>
           </div>
         )}
 
-        {show.macd && (() => {
-          const vals = [...ind.macd, ...ind.macdSignal, ...ind.macdHist].filter((v): v is number => v !== null);
-          const m = Math.max(...vals.map(Math.abs), 1e-9);
-          const my = (v: number) => 35 - (v / m) * 30;
-          return (
-            <div className="mt-2 pt-2 border-t border-gray-800 p-2">
-              <div className="flex items-center justify-between text-[11px] font-mono text-gray-400 mb-1">
-                <span className="text-cyan-400 font-bold">MACD 12/26/9</span>
-                <span>
-                  <strong className="text-white">{ind.macdHist[idx]?.toFixed(d) ?? "—"}</strong>
-                </span>
+        {show.macd &&
+          (() => {
+            const vals = [...ind.macd, ...ind.macdSignal, ...ind.macdHist].filter((v): v is number => v !== null);
+            const m = Math.max(...vals.map(Math.abs), 1e-9);
+            const my = (v: number) => 36 - (v / m) * 30;
+            return (
+              <div className="border-t border-line pt-2">
+                <div className="flex items-center justify-between px-2 text-xs">
+                  <span className="flex items-center gap-3 font-medium text-ink-2">
+                    MACD 12 / 26 / 9
+                    <span className="flex items-center gap-1.5 font-normal text-ink-3">
+                      <span className="h-0.5 w-3 rounded-full bg-[var(--tv-series-1)]" /> MACD
+                      <span className="ml-1.5 h-0.5 w-3 rounded-full bg-[var(--tv-series-4)]" /> Signal
+                    </span>
+                  </span>
+                  <span className="num font-medium text-ink">{ind.macdHist[idx]?.toFixed(d) ?? "—"}</span>
+                </div>
+                <svg width={W} height={72} viewBox={`0 0 ${W} 72`} className="block max-w-full" aria-hidden>
+                  <line x1={PAD_L} x2={W - PAD_R} y1={36} y2={36} stroke={GRID} />
+                  {ind.macdHist.map((v, i) =>
+                    v === null ? null : (
+                      <rect key={i} x={x(i) - bodyW / 2} y={Math.min(36, my(v))} width={bodyW} height={Math.abs(my(v) - 36)} fill={v >= 0 ? UP : DOWN} opacity="0.45" />
+                    )
+                  )}
+                  <path d={path(ind.macd, my)} fill="none" stroke="var(--tv-series-1)" strokeWidth="1.4" />
+                  <path d={path(ind.macdSignal, my)} fill="none" stroke="var(--tv-series-4)" strokeWidth="1.2" />
+                </svg>
               </div>
-              <svg viewBox={`0 0 ${W} 70`} className="w-full h-16">
-                <line x1={PAD_L} x2={W - PAD_R} y1={35} y2={35} stroke="#374151" />
-                {ind.macdHist.map((v, i) =>
-                  v === null ? null : <rect key={i} x={x(i) - bodyW / 2} y={Math.min(35, my(v))} width={bodyW} height={Math.abs(my(v) - 35)} fill={v >= 0 ? "#10b98188" : "#f43f5e88"} />
-                )}
-                <path d={path(ind.macd, my)} fill="none" stroke="#22d3ee" strokeWidth="1.4" />
-                <path d={path(ind.macdSignal, my)} fill="none" stroke="#f59e0b" strokeWidth="1.2" />
-              </svg>
-            </div>
-          );
-        })()}
-        <p className="text-[10px] text-gray-500 px-2 pt-1">Signals: {data.strategy} (rule-based, shown on closed candles only).</p>
+            );
+          })()}
+        <p className="border-t border-line px-2 py-2.5 text-xs text-ink-3">
+          Signals use {data.strategy}: rule-based, drawn on closed candles only.
+          {show.ema && (
+            <span className="ml-3 inline-flex items-center gap-1.5">
+              <span className="h-0.5 w-3 rounded-full bg-[var(--tv-series-1)]" /> EMA 20
+              <span className="ml-1.5 h-0.5 w-3 rounded-full bg-[var(--tv-series-2)]" /> EMA 50
+            </span>
+          )}
+        </p>
       </div>
-    </div>
+    </section>
   );
 };

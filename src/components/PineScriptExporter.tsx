@@ -1,9 +1,17 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
+import { Check, Copy, Download } from "lucide-react";
 import { PINE_FILENAME, TRADEVISOR_PINESCRIPT_V5 } from "../data/pineScriptCode";
-import { Code, Copy, Check, Download } from "lucide-react";
+import { Button, PageHeader } from "./ui";
+
+const STEPS = [
+  { title: "Open a chart on TradingView", body: "For example BINANCE:BTCUSDT.P or NSE:RELIANCE." },
+  { title: "Open the Pine Editor", body: "It’s in the panel at the bottom of the TradingView window." },
+  { title: "Paste the script and add it to the chart", body: "Then set the webhook secret and quantity in the script settings before creating an alert." },
+];
 
 export const PineScriptExporter: React.FC = () => {
   const [copied, setCopied] = useState(false);
+  const lines = useMemo(() => TRADEVISOR_PINESCRIPT_V5.split("\n"), []);
 
   const handleCopy = () => {
     navigator.clipboard.writeText(TRADEVISOR_PINESCRIPT_V5);
@@ -17,99 +25,68 @@ export const PineScriptExporter: React.FC = () => {
     const a = document.createElement("a");
     a.href = url;
     a.download = PINE_FILENAME;
-    URL.revokeObjectURL(url);
     a.click();
+    // Revoke after the browser has started the download.
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto">
-      {/* Header Banner */}
-      <div className="bg-[#0e131f] border border-gray-800 p-6 rounded-2xl shadow-2xl relative overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h2 className="text-2xl font-black text-white tracking-tight">
-              TradeVisor Trend v1 for TradingView
-            </h2>
-            <p className="text-xs text-gray-300 mt-1 leading-relaxed max-w-2xl">
-              A Pine Script v5 strategy with the same rules as the scanner and backtester, so TradingView's Strategy Tester can
-              cross-check results. Its alerts send JSON in the format of TradeVisor's webhook, including a stop-loss. Results can differ
-              slightly from the backtester: TradingView seeds the EMAs differently and only arms the stop from the bar after entry.
-            </p>
-          </div>
+    <div className="space-y-6">
+      <PageHeader
+        title="Pine script"
+        description="TradeVisor Trend v1 as a Pine Script v5 strategy, with the same rules as the scanner and backtester, so TradingView’s Strategy Tester can cross-check results. Its alerts send JSON in TradeVisor’s webhook format, including a stop-loss."
+        actions={
+          <>
+            <Button onClick={handleDownload} icon={<Download className="size-4" />}>
+              Download .pine
+            </Button>
+            <Button variant="primary" onClick={handleCopy} icon={copied ? <Check className="size-4" /> : <Copy className="size-4" />}>
+              {copied ? "Copied" : "Copy script"}
+            </Button>
+          </>
+        }
+      />
 
-          <div className="flex items-center gap-2">
-            <button
-              onClick={handleCopy}
-              className="bg-emerald-500 hover:bg-emerald-400 text-gray-950 font-black px-4 py-2.5 rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-emerald-500/20 transition-all cursor-pointer"
-            >
-              {copied ? <Check className="w-4 h-4 stroke-[3]" /> : <Copy className="w-4 h-4" />}
-              {copied ? "Copied to Clipboard!" : "Copy PineScript Code"}
-            </button>
+      <ol className="grid gap-px overflow-hidden rounded-lg border border-line bg-line md:grid-cols-3">
+        {STEPS.map((s, i) => (
+          <li key={s.title} className="flex gap-3 bg-surface px-4 py-4">
+            <span className="num flex size-6 shrink-0 items-center justify-center rounded-full border border-line-strong text-xs font-medium text-ink-2">{i + 1}</span>
+            <div>
+              <p className="text-sm font-medium text-ink">{s.title}</p>
+              <p className="mt-0.5 text-sm text-ink-3">{s.body}</p>
+            </div>
+          </li>
+        ))}
+      </ol>
 
-            <button
-              onClick={handleDownload}
-              className="bg-gray-800 hover:bg-gray-700 text-white font-bold px-4 py-2.5 rounded-xl text-xs flex items-center gap-2 transition-all cursor-pointer border border-gray-700"
-            >
-              <Download className="w-4 h-4" />
-              Download .pine File
-            </button>
-          </div>
+      <p className="text-sm text-ink-3">
+        Results can differ slightly from the backtester: TradingView seeds the EMAs differently and only arms the stop from the bar after entry.
+      </p>
+
+      <section className="overflow-hidden rounded-lg border border-line bg-surface" aria-label="Script source">
+        <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
+          <span className="font-mono text-xs text-ink-2">{PINE_FILENAME}</span>
+          <span className="text-xs text-ink-3">{lines.length} lines · Pine Script v5</span>
         </div>
-      </div>
-
-      {/* Step-by-Step TradingView Setup Guide */}
-      <div className="bg-[#0b0e14] border border-gray-800 p-5 rounded-2xl grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-        <div className="flex items-start gap-3">
-          <span className="w-7 h-7 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 font-bold flex items-center justify-center shrink-0">
-            1
-          </span>
-          <div>
-            <h4 className="font-bold text-white">Open TradingView</h4>
-            <p className="text-gray-400 mt-0.5 text-[11px]">
-              Open a chart such as BINANCE:BTCUSDT.P or NSE:RELIANCE.
-            </p>
-          </div>
+        <div className="tv-scroll max-h-[560px] overflow-auto bg-sunken">
+          <pre className="flex min-w-max py-3 font-mono text-xs leading-[1.7]">
+            <code aria-hidden className="select-none pl-4 pr-4 text-right text-ink-3/70">
+              {lines.map((_, i) => (
+                <span key={i} className="block">
+                  {i + 1}
+                </span>
+              ))}
+            </code>
+            <code className="pr-6 text-ink-2">
+              {lines.map((l, i) => (
+                <span key={i} className={`block ${l.trimStart().startsWith("//") ? "text-ink-3" : ""}`}>
+                  {l || " "}
+                </span>
+              ))}
+            </code>
+          </pre>
         </div>
-
-        <div className="flex items-start gap-3">
-          <span className="w-7 h-7 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 font-bold flex items-center justify-center shrink-0">
-            2
-          </span>
-          <div>
-            <h4 className="font-bold text-white">Open Pine Editor Tab</h4>
-            <p className="text-gray-400 mt-0.5 text-[11px]">
-              Click on <strong>"Pine Editor"</strong> at the bottom of your TradingView screen.
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-start gap-3">
-          <span className="w-7 h-7 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 font-bold flex items-center justify-center shrink-0">
-            3
-          </span>
-          <div>
-            <h4 className="font-bold text-white">Paste Code & "Add to Chart"</h4>
-            <p className="text-gray-400 mt-0.5 text-[11px]">
-              Paste the code, click <strong>"Add to chart"</strong>, then set the webhook secret and quantity in the settings before creating
-              an alert.
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* Code Viewer Container */}
-      <div className="bg-[#07090e] border border-gray-800 rounded-2xl overflow-hidden shadow-2xl">
-        <div className="bg-[#0f131e] px-4 py-2.5 border-b border-gray-800 flex items-center justify-between text-xs font-mono text-gray-400">
-          <span className="flex items-center gap-2 font-bold text-gray-200">
-            <Code className="w-4 h-4 text-emerald-400" />
-            {PINE_FILENAME} (Pine Script v5)
-          </span>
-        </div>
-
-        <pre className="p-5 overflow-x-auto text-xs font-mono text-emerald-300/90 leading-relaxed max-h-[480px] selection:bg-emerald-500 selection:text-black">
-          {TRADEVISOR_PINESCRIPT_V5}
-        </pre>
-      </div>
+      </section>
     </div>
   );
 };

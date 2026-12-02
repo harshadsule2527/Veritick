@@ -5,6 +5,7 @@ import { z } from "zod";
 import { config } from "./config";
 import { HttpError, log } from "./http";
 import { verifyPassword } from "./password";
+import { getState, setState } from "./store";
 
 const COOKIE_NAME = "tv_session";
 /** Every state-changing browser request must carry this header. Cross-site forms cannot set it. */
@@ -19,6 +20,16 @@ interface SessionPayload {
 }
 
 const revokedSessions = new Map<string, number>(); // sid -> exp (ms)
+
+const saveRevoked = () => setState("revokedSessions", Object.fromEntries(revokedSessions));
+
+/** Signed-out sessions stay signed out after a restart. */
+export function restoreRevokedSessions() {
+  const now = Date.now();
+  for (const [sid, exp] of Object.entries(getState<Record<string, number>>("revokedSessions") ?? {})) {
+    if (exp > now) revokedSessions.set(sid, exp);
+  }
+}
 
 function sign(data: string) {
   return crypto.createHmac("sha256", config.SESSION_SECRET).update(data).digest("base64url");
@@ -109,13 +120,16 @@ authRouter.post("/login", loginLimiter, (req, res) => {
   }
   const { token, payload } = createSessionToken();
   res.cookie(COOKIE_NAME, token, cookieOptions(payload.exp - payload.iat));
-  log("auth.login", { ip: req.ip });
+  log("auth.login", { ip: req.ip, userAgent: req.get("user-agent")?.slice(0, 120) });
   res.json({ success: true });
 });
 
 authRouter.post("/logout", (req, res) => {
   const session = readSession(req);
-  if (session) revokedSessions.set(session.sid, session.exp);
+  if (session) {
+    revokedSessions.set(session.sid, session.exp);
+    saveRevoked();
+  }
   res.clearCookie(COOKIE_NAME, { ...cookieOptions(0), maxAge: undefined });
   res.json({ success: true });
 });
@@ -129,4 +143,5 @@ authRouter.get("/me", (req, res) => {
 setInterval(() => {
   const now = Date.now();
   for (const [sid, exp] of revokedSessions) if (exp < now) revokedSessions.delete(sid);
+  saveRevoked();
 }, 3600_000).unref();

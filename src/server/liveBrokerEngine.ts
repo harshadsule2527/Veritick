@@ -279,7 +279,16 @@ export class BinanceLiveEngine {
     }
     if (reduceOnly) query.reduceOnly = "true";
 
-    const data = await this.signedRequest(creds, "POST", "/fapi/v1/order", query);
+    let data = await this.signedRequest(creds, "POST", "/fapi/v1/order", query);
+    // The order response sometimes reports avgPrice 0 for a filled market order (seen on testnet);
+    // the order query has the real fill price.
+    if (parseFloat(data.executedQty || "0") > 0 && !(parseFloat(data.avgPrice || "0") > 0)) {
+      try {
+        data = { ...data, ...(await this.signedRequest(creds, "GET", "/fapi/v1/order", { symbol, orderId: String(data.orderId) })) };
+      } catch {
+        // The fill itself succeeded; a missing average price is cosmetic.
+      }
+    }
     return {
       orderId: `BIN-${data.orderId}`,
       symbol: data.symbol as string,

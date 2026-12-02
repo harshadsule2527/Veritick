@@ -1,5 +1,5 @@
 import { config } from "./config";
-import { HttpError } from "./http";
+import { HttpError, log } from "./http";
 
 export type RiskCurrency = "USDT" | "INR";
 
@@ -29,6 +29,7 @@ export function assertOrderNotional(currency: RiskCurrency, notional: number) {
 export function assertDailyLoss(currency: RiskCurrency, dailyPnl: number) {
   const max = riskLimits.maxDailyLoss[currency];
   if (dailyPnl <= -max) {
+    log("risk.daily_loss_block", { currency, dailyPnl: Math.round(dailyPnl * 100) / 100, limit: max });
     throw new HttpError(
       423,
       `Daily loss limit reached: today's PnL is ${fmt(dailyPnl, currency)} (limit −${fmt(max, currency)}). New orders are blocked until tomorrow; closing positions is still allowed.`

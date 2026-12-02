@@ -1,5 +1,7 @@
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import { ZodError } from "zod";
+import { alertForEvent } from "./alerts";
+import { saveAudit } from "./store";
 
 export class HttpError extends Error {
   constructor(
@@ -34,10 +36,26 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
     return res.status(status).json({ success: false, message: (err as Error).message });
   }
   console.error(`[error] ${req.method} ${req.path}`, err);
+  log("server.error", { method: req.method, path: req.path, error: (err as Error)?.message ?? String(err) });
   res.status(500).json({ success: false, message: "Internal server error." });
 }
 
+/**
+ * Structured event log: printed as JSON, kept in the audit table, and turned into a Telegram
+ * alert when the event is one listed in alerts.ts. Never throws.
+ */
 export function log(event: string, data: Record<string, unknown> = {}) {
-  if (process.env.NODE_ENV === "test" && !process.env.TEST_LOGS) return;
-  console.log(JSON.stringify({ ts: new Date().toISOString(), event, ...data }));
+  if (process.env.NODE_ENV !== "test" || process.env.TEST_LOGS) {
+    console.log(JSON.stringify({ ts: new Date().toISOString(), event, ...data }));
+  }
+  try {
+    saveAudit(event, data);
+  } catch (err) {
+    console.error(`[audit] could not save ${event}: ${(err as Error).message}`);
+  }
+  try {
+    alertForEvent(event, data);
+  } catch (err) {
+    console.error(`[alerts] ${(err as Error).message}`);
+  }
 }
