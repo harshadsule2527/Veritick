@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { History, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { api } from "../lib/api";
+import { Checkbox, EmptyState, IconButton, Panel, TableWrap } from "./ui";
 
 interface AuditEvent {
   ts: string;
@@ -9,9 +10,9 @@ interface AuditEvent {
 }
 
 const TONE: [RegExp, string][] = [
-  [/flatten|server\.error|protection_failed/, "text-rose-400"],
-  [/kill_switch|daily_loss|login_failed|rejected|auto_login|mode_changed/, "text-amber-300"],
-  [/order\./, "text-emerald-300"],
+  [/flatten|server\.error|protection_failed/, "bg-down"],
+  [/kill_switch|daily_loss|login_failed|rejected|auto_login|mode_changed/, "bg-warn"],
+  [/order\./, "bg-up"],
 ];
 
 const summarize = (d: Record<string, unknown>) =>
@@ -24,6 +25,7 @@ const summarize = (d: Record<string, unknown>) =>
 /** The server's audit trail: orders, mode and kill-switch changes, sign-ins, failures. */
 export const ActivityLog: React.FC = () => {
   const [events, setEvents] = useState<AuditEvent[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [ordersOnly, setOrdersOnly] = useState(false);
 
@@ -35,6 +37,7 @@ export const ActivityLog: React.FC = () => {
       // The panel is informational; the rest of the page reports errors.
     } finally {
       setLoading(false);
+      setLoaded(true);
     }
   }, []);
 
@@ -47,34 +50,54 @@ export const ActivityLog: React.FC = () => {
   const shown = events.filter((e) => !ordersOnly || e.event.startsWith("order.")).slice(0, 100);
 
   return (
-    <div className="bg-[#0e121b] border border-gray-800 rounded-2xl shadow-xl p-6 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-800 pb-3">
-        <h3 className="text-lg font-black text-white flex items-center gap-2">
-          <History className="w-5 h-5 text-gray-400" /> Activity log
-        </h3>
-        <div className="flex items-center gap-2 text-xs">
-          <label className="flex items-center gap-1.5 text-gray-400 cursor-pointer">
-            <input type="checkbox" checked={ordersOnly} onChange={(e) => setOrdersOnly(e.target.checked)} /> Orders only
-          </label>
-          <button onClick={load} className="p-1.5 text-gray-400 hover:text-white cursor-pointer" aria-label="Refresh activity log">
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-          </button>
-        </div>
-      </div>
-      <p className="text-[11px] text-gray-500">Stored on the server and kept for a year. Times are your local time.</p>
+    <Panel
+      flush
+      title="Activity log"
+      description="Orders, mode and kill-switch changes, sign-ins and failures. Stored on the server for a year, shown in your local time."
+      actions={
+        <>
+          <Checkbox checked={ordersOnly} onChange={setOrdersOnly}>
+            Orders only
+          </Checkbox>
+          <IconButton size="sm" label="Refresh activity log" onClick={load}>
+            <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
+          </IconButton>
+        </>
+      }
+    >
       {shown.length === 0 ? (
-        <p className="text-xs text-gray-500 font-mono py-4 text-center">No activity yet.</p>
+        <EmptyState compact title={loaded ? "No activity yet" : "Loading activity…"} />
       ) : (
-        <div className="max-h-80 overflow-y-auto font-mono text-[11px] divide-y divide-gray-800/60">
-          {shown.map((e, i) => (
-            <div key={`${e.ts}-${i}`} className="py-1.5 flex gap-3">
-              <span className="text-gray-500 shrink-0">{new Date(e.ts).toLocaleString([], { month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })}</span>
-              <span className={`shrink-0 font-bold ${TONE.find(([re]) => re.test(e.event))?.[1] ?? "text-gray-300"}`}>{e.event}</span>
-              <span className="text-gray-400 break-all">{summarize(e.data)}</span>
-            </div>
-          ))}
-        </div>
+        <TableWrap maxHeight="360px">
+          <table className="tv-table">
+            <thead className="sticky top-0 z-[1]">
+              <tr>
+                <th className="w-40">Time</th>
+                <th className="w-56">Event</th>
+                <th>Details</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((e, i) => (
+                <tr key={`${e.ts}-${i}`}>
+                  <td className="!h-9 text-xs">
+                    {new Date(e.ts).toLocaleString([], { month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })}
+                  </td>
+                  <td className="!h-9">
+                    <span className="flex items-center gap-2 text-xs font-medium text-ink">
+                      <span className={`size-1.5 shrink-0 rounded-full ${TONE.find(([re]) => re.test(e.event))?.[1] ?? "bg-line-strong"}`} aria-hidden />
+                      {e.event}
+                    </span>
+                  </td>
+                  <td className="!h-9 max-w-0 truncate font-mono text-xs text-ink-3" title={summarize(e.data)}>
+                    {summarize(e.data)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableWrap>
       )}
-    </div>
+    </Panel>
   );
 };

@@ -1,6 +1,4 @@
-import React, { useEffect, useState } from "react";
-import { Check, RefreshCw } from "lucide-react";
-import { Header } from "./components/Header";
+import React, { useCallback, useEffect, useState } from "react";
 import { CandlestickChart } from "./components/CandlestickChart";
 import { SignalScanner } from "./components/SignalScanner";
 import { MultiAgentAnalyzer } from "./components/MultiAgentAnalyzer";
@@ -10,7 +8,11 @@ import { RiskCalculator } from "./components/RiskCalculator";
 import { AngelOneConnector } from "./components/AngelOneConnector";
 import { AIChatDrawer } from "./components/AIChatDrawer";
 import { LoginScreen } from "./components/LoginScreen";
+import { AppShell, ALL_PAGES, type PageId } from "./components/layout/AppShell";
+import { BrandMark } from "./components/layout/Brand";
+import { ConfirmProvider, Spinner, ToastProvider, useToast } from "./components/ui";
 import { api, UNAUTHORIZED_EVENT } from "./lib/api";
+import { TradingStateProvider } from "./lib/tradingState";
 import { watchItem } from "./data/watchlist";
 import type { Signal, Timeframe } from "./types";
 
@@ -23,14 +25,23 @@ export interface OrderPrefill {
   target?: number;
 }
 
+const TITLES: Record<PageId, string> = {
+  terminal: "Terminal",
+  angelone: "Trade",
+  "ai-analysis": "AI analysis",
+  backtester: "Backtest",
+  pinescript: "Pine script",
+  calculator: "Position size",
+};
+
+/** The page lives in the URL hash so reloads and the back button keep your place. */
+function pageFromHash(): PageId {
+  const slug = window.location.hash.replace(/^#\/?/, "");
+  return ALL_PAGES.find((p) => p.slug === slug)?.id ?? "terminal";
+}
+
 export default function App() {
   const [auth, setAuth] = useState<"checking" | "in" | "out">("checking");
-  const [activeTab, setActiveTab] = useState<string>("terminal");
-  const [selectedTicker, setSelectedTicker] = useState<string>("BTCUSDT");
-  const [timeframe, setTimeframe] = useState<Timeframe>("1h");
-  const [isAIChatOpen, setIsAIChatOpen] = useState<boolean>(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [prefill, setPrefill] = useState<OrderPrefill | null>(null);
 
   // Check the owner session on load, and drop back to the login screen whenever the API says 401.
   useEffect(() => {
@@ -42,39 +53,83 @@ export default function App() {
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
   }, []);
 
+  if (auth === "checking") {
+    return (
+      <div className="flex min-h-dvh flex-col items-center justify-center gap-4 text-ink-3">
+        <BrandMark className="size-8" />
+        <Spinner label="Checking your session" />
+      </div>
+    );
+  }
+  if (auth === "out") return <LoginScreen onSuccess={() => setAuth("in")} />;
+
+  return (
+    <ToastProvider>
+      <ConfirmProvider>
+        <TradingStateProvider>
+          <Console onSignedOut={() => setAuth("out")} />
+        </TradingStateProvider>
+      </ConfirmProvider>
+    </ToastProvider>
+  );
+}
+
+function Console({ onSignedOut }: { onSignedOut: () => void }) {
+  const toast = useToast();
+  const [page, setPage] = useState<PageId>(pageFromHash);
+  const [selectedTicker, setSelectedTicker] = useState<string>("BTCUSDT");
+  const [timeframe, setTimeframe] = useState<Timeframe>("1h");
+  const [isAIChatOpen, setIsAIChatOpen] = useState<boolean>(false);
+  const [prefill, setPrefill] = useState<OrderPrefill | null>(null);
+
+  useEffect(() => {
+    const onHash = () => {
+      setPage(pageFromHash());
+      window.scrollTo({ top: 0 });
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  useEffect(() => {
+    document.title = `${TITLES[page]} · TradeVisor`;
+  }, [page]);
+
+  const navigate = useCallback((p: PageId) => {
+    const slug = ALL_PAGES.find((x) => x.id === p)?.slug ?? "terminal";
+    if (window.location.hash !== `#/${slug}`) window.location.hash = `/${slug}`;
+    setPage(p);
+    window.scrollTo({ top: 0 });
+  }, []);
+
   const handleLogout = async () => {
     try {
       await api("/api/auth/logout", { body: {} });
     } finally {
-      setAuth("out");
+      onSignedOut();
     }
-  };
-
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
   };
 
   const handleCopySignal = (sig: Signal) => {
     const text = `${sig.ticker} ${sig.timeframe} ${sig.type} @ ${sig.entry} | stop ${sig.stopLoss} | targets ${sig.target1} / ${sig.target2} / ${sig.target3} (TradeVisor Trend v1)`;
     navigator.clipboard.writeText(text);
-    showToast(`Copied ${sig.ticker} signal`);
+    toast(`Copied ${sig.ticker} signal`);
   };
 
   const handleAnalyzeTicker = (ticker: string) => {
     setSelectedTicker(ticker);
-    setActiveTab("ai-analysis");
+    navigate("ai-analysis");
   };
 
   const handleApplySignalToChart = (ticker: string) => {
     setSelectedTicker(ticker);
-    setActiveTab("terminal");
+    navigate("terminal");
   };
 
   const openOrderPad = (p: OrderPrefill) => {
     setPrefill(p);
-    setActiveTab("angelone");
-    showToast(`Loaded ${p.symbol} into the order pad — review before sending`);
+    navigate("angelone");
+    toast(`Loaded ${p.symbol} into the order ticket. Review it before sending.`);
   };
 
   const handleExecuteSignal = (sig: Signal) => {
@@ -82,74 +137,48 @@ export default function App() {
     openOrderPad({ symbol: w?.symbol ?? sig.ticker, type: sig.type, entry: sig.entry, stopLoss: sig.stopLoss, target: sig.target2 });
   };
 
-  if (auth === "checking") {
-    return (
-      <div className="min-h-screen bg-[#07090e] flex items-center justify-center text-gray-400">
-        <RefreshCw className="w-5 h-5 animate-spin" />
-      </div>
-    );
-  }
-  if (auth === "out") return <LoginScreen onSuccess={() => setAuth("in")} />;
-
   return (
-    <div className="min-h-screen bg-[#07090e] text-gray-100 font-sans selection:bg-emerald-500 selection:text-black flex flex-col">
-      <Header
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
-        selectedTicker={selectedTicker}
-        setSelectedTicker={setSelectedTicker}
-        onOpenAIChat={() => setIsAIChatOpen(true)}
-        onLogout={handleLogout}
-      />
-
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-        {activeTab === "terminal" && (
-          <div className="space-y-6">
-            <CandlestickChart ticker={selectedTicker} timeframe={timeframe} setTimeframe={setTimeframe} onAnalyzeTicker={handleAnalyzeTicker} />
-            <SignalScanner onAnalyzeTicker={handleAnalyzeTicker} onCopySignal={handleCopySignal} onExecuteAngelOne={handleExecuteSignal} />
-          </div>
-        )}
-
-        {activeTab === "angelone" && (
-          <AngelOneConnector
-            initialSymbol={prefill?.symbol}
-            initialType={prefill?.type}
-            initialEntry={prefill?.entry}
-            initialStopLoss={prefill?.stopLoss}
-            initialTarget={prefill?.target}
-            onShowToast={showToast}
+    <AppShell
+      page={page}
+      onNavigate={navigate}
+      selectedTicker={selectedTicker}
+      onSelectTicker={setSelectedTicker}
+      onOpenAIChat={() => setIsAIChatOpen(true)}
+      onLogout={handleLogout}
+    >
+      {page === "terminal" && (
+        <div className="space-y-6">
+          <CandlestickChart ticker={selectedTicker} timeframe={timeframe} setTimeframe={setTimeframe} onAnalyzeTicker={handleAnalyzeTicker} />
+          <SignalScanner
+            selectedTicker={selectedTicker}
+            onSelectTicker={setSelectedTicker}
+            onAnalyzeTicker={handleAnalyzeTicker}
+            onCopySignal={handleCopySignal}
+            onExecuteAngelOne={handleExecuteSignal}
           />
-        )}
-
-        {activeTab === "ai-analysis" && (
-          <MultiAgentAnalyzer initialTicker={selectedTicker} onApplySignalToChart={handleApplySignalToChart} onOpenOrderPad={openOrderPad} />
-        )}
-
-        {activeTab === "backtester" && <StrategyBacktester initialSymbol={selectedTicker} />}
-        {activeTab === "pinescript" && <PineScriptExporter />}
-        {activeTab === "calculator" && <RiskCalculator />}
-      </main>
-
-      <footer className="border-t border-gray-800/80 bg-[#090c14] py-6 text-xs text-gray-400 font-mono mt-12">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row items-center justify-between gap-4">
-          <div className="flex items-center gap-2">
-            <span className="font-bold text-white">TradeVisor AI</span>
-            <span>— private trading console</span>
-          </div>
-          <div className="text-center md:text-right text-[11px]">
-            Market data: Binance (public) and Angel One (needs a session). Signals are rule-based; AI output is analysis, not a guarantee.
-          </div>
-        </div>
-      </footer>
-
-      <AIChatDrawer isOpen={isAIChatOpen} onClose={() => setIsAIChatOpen(false)} currentTicker={selectedTicker} />
-
-      {toastMessage && (
-        <div role="status" className="fixed bottom-6 right-6 z-50 bg-emerald-500 text-gray-950 font-bold px-4 py-3 rounded-2xl shadow-2xl flex items-center gap-2 font-mono text-xs">
-          <Check className="w-4 h-4" />
-          <span>{toastMessage}</span>
         </div>
       )}
-    </div>
+
+      {page === "angelone" && (
+        <AngelOneConnector
+          initialSymbol={prefill?.symbol}
+          initialType={prefill?.type}
+          initialEntry={prefill?.entry}
+          initialStopLoss={prefill?.stopLoss}
+          initialTarget={prefill?.target}
+          onShowToast={(m) => toast(m)}
+        />
+      )}
+
+      {page === "ai-analysis" && (
+        <MultiAgentAnalyzer initialTicker={selectedTicker} onApplySignalToChart={handleApplySignalToChart} onOpenOrderPad={openOrderPad} />
+      )}
+
+      {page === "backtester" && <StrategyBacktester initialSymbol={selectedTicker} />}
+      {page === "pinescript" && <PineScriptExporter />}
+      {page === "calculator" && <RiskCalculator />}
+
+      <AIChatDrawer isOpen={isAIChatOpen} onClose={() => setIsAIChatOpen(false)} currentTicker={selectedTicker} />
+    </AppShell>
   );
 }

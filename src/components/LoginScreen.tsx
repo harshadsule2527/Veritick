@@ -1,9 +1,12 @@
 import React, { useState } from "react";
-import { Lock, RefreshCw, ShieldCheck } from "lucide-react";
+import { Eye, EyeOff } from "lucide-react";
 import { api, errorMessage } from "../lib/api";
+import { Button, Field, Input, Notice } from "./ui";
+import { Wordmark } from "./layout/Brand";
 
 export const LoginScreen: React.FC<{ onSuccess: () => void }> = ({ onSuccess }) => {
   const [password, setPassword] = useState("");
+  const [visible, setVisible] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -23,55 +26,48 @@ export const LoginScreen: React.FC<{ onSuccess: () => void }> = ({ onSuccess }) 
   };
 
   return (
-    <div className="min-h-screen bg-[#07090e] text-gray-100 flex items-center justify-center p-4 font-sans">
-      <form
-        onSubmit={handleSubmit}
-        className="bg-[#0e121b] border border-gray-800 w-full max-w-sm rounded-2xl p-6 space-y-5 shadow-2xl"
-      >
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-            <ShieldCheck className="w-6 h-6" />
-          </div>
-          <div>
-            <h1 className="text-lg font-black text-white">TradeVisor AI</h1>
-            <p className="text-xs text-gray-400">Owner sign-in</p>
-          </div>
+    <div className="flex min-h-dvh flex-col bg-canvas">
+      <div className="flex flex-1 items-center justify-center px-4 py-12">
+        <div className="w-full max-w-[360px]">
+          <Wordmark className="mb-10" />
+          <h1 className="text-xl font-semibold tracking-[-0.02em] text-ink">Sign in</h1>
+          <p className="mt-1.5 text-sm text-ink-3">This console is private to its owner.</p>
+
+          <form onSubmit={handleSubmit} className="mt-8 space-y-5">
+            <Field label="Password">
+              {(p) => (
+                <div className="relative">
+                  <Input
+                    {...p}
+                    type={visible ? "text" : "password"}
+                    autoComplete="current-password"
+                    autoFocus
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="h-10 pr-10"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setVisible((v) => !v)}
+                    aria-label={visible ? "Hide password" : "Show password"}
+                    className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-ink-3 hover:text-ink"
+                  >
+                    {visible ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                  </button>
+                </div>
+              )}
+            </Field>
+
+            {error && <Notice tone="error">{error}</Notice>}
+
+            <Button type="submit" variant="primary" size="lg" block loading={submitting} disabled={!password}>
+              Sign in
+            </Button>
+          </form>
         </div>
-
-        <div>
-          <label htmlFor="password" className="text-gray-400 text-xs block mb-1">
-            Password
-          </label>
-          <div className="relative">
-            <Lock className="w-4 h-4 text-gray-500 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              id="password"
-              type="password"
-              autoComplete="current-password"
-              autoFocus
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="w-full bg-gray-900 border border-gray-700 rounded-xl pl-9 pr-3 py-2.5 text-white text-sm focus:outline-none focus:border-emerald-500"
-            />
-          </div>
-        </div>
-
-        {error && (
-          <p role="alert" className="text-xs text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2">
-            {error}
-          </p>
-        )}
-
-        <button
-          type="submit"
-          disabled={submitting || !password}
-          className="w-full py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-gray-950 font-bold rounded-xl text-sm flex items-center justify-center gap-2 cursor-pointer"
-        >
-          {submitting && <RefreshCw className="w-4 h-4 animate-spin" />}
-          Sign in
-        </button>
-      </form>
+      </div>
+      <p className="px-4 pb-6 text-center text-xs text-ink-3">TradeVisor · NSE and BSE through Angel One, crypto futures through Binance</p>
     </div>
   );
 };

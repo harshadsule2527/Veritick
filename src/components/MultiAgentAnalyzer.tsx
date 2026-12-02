@@ -1,23 +1,11 @@
 import React, { useState } from "react";
+import { ArrowRightLeft, ChartCandlestick, ScanSearch } from "lucide-react";
 import { AIAnalysisResult } from "../types";
 import { WATCHLIST } from "../data/watchlist";
 import { api, errorMessage } from "../lib/api";
+import { clock, groupNumbersInText, priceDigits } from "../lib/format";
 import type { OrderPrefill } from "../App";
-import {
-  Bot,
-  Zap,
-  TrendingUp,
-  TrendingDown,
-  ShieldAlert,
-  BarChart,
-  Brain,
-  Scale,
-  Sparkles,
-  CheckCircle,
-  Clock,
-  ArrowRight,
-  Layers,
-} from "lucide-react";
+import { Badge, Button, EmptyState, Field, Input, KeyValues, Notice, PageHeader, Panel, Segmented, Skeleton, Spinner } from "./ui";
 
 interface MultiAgentAnalyzerProps {
   initialTicker?: string;
@@ -35,30 +23,40 @@ interface MarketInfo {
   asOf: string;
 }
 
-export const MultiAgentAnalyzer: React.FC<MultiAgentAnalyzerProps> = ({
-  initialTicker = "BTCUSDT",
-  onApplySignalToChart,
-  onOpenOrderPad,
-}) => {
+const TIMEFRAMES = ["5m", "15m", "1h", "4h", "1D"] as const;
+
+const VERDICT: Record<AIAnalysisResult["signal"], string> = {
+  "STRONG BUY": "bg-up text-white",
+  BUY: "bg-up-soft text-up",
+  NEUTRAL: "bg-hover text-ink-2",
+  SELL: "bg-down-soft text-down",
+  "STRONG SELL": "bg-down text-white",
+};
+
+const verdictLabel = (s: AIAnalysisResult["signal"]) => s.charAt(0) + s.slice(1).toLowerCase();
+
+export const MultiAgentAnalyzer: React.FC<MultiAgentAnalyzerProps> = ({ initialTicker = "BTCUSDT", onApplySignalToChart, onOpenOrderPad }) => {
   const [ticker, setTicker] = useState(initialTicker);
-  const [timeframe, setTimeframe] = useState("1h");
+  const [timeframe, setTimeframe] = useState<(typeof TIMEFRAMES)[number]>("1h");
   const [market, setMarket] = useState<MarketInfo | null>(null);
   const [levelWarnings, setLevelWarnings] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
-  const [progressStep, setProgressStep] = useState(0);
+  const [running, setRunning] = useState<string>("");
   const [analysis, setAnalysis] = useState<AIAnalysisResult | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
 
   const runMultiAgentAudit = async (targetTicker = ticker) => {
+    const sym = targetTicker.trim();
+    if (!sym) return;
     setLoading(true);
-    setProgressStep(1);
+    setRunning(sym);
     setAnalysis(null);
     setAnalysisError(null);
     setLevelWarnings([]);
 
     try {
       const data = await api<{ data: AIAnalysisResult; market: MarketInfo; warnings: string[] }>("/api/ai-analysis", {
-        body: { ticker: targetTicker, timeframe },
+        body: { ticker: sym, timeframe },
       });
       setAnalysis(data.data);
       setMarket(data.market);
@@ -67,7 +65,6 @@ export const MultiAgentAnalyzer: React.FC<MultiAgentAnalyzerProps> = ({
       setAnalysisError(errorMessage(err));
     } finally {
       setLoading(false);
-      setProgressStep(0);
     }
   };
 
@@ -76,347 +73,234 @@ export const MultiAgentAnalyzer: React.FC<MultiAgentAnalyzerProps> = ({
     return `${market?.currency === "INR" ? "₹" : ""}${Number(v).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d })}${market?.currency === "USDT" ? " USDT" : ""}`;
   };
 
-  const getSignalBadgeColor = (sig?: string) => {
-    switch (sig) {
-      case "STRONG BUY":
-        return "bg-emerald-500 text-gray-950 font-black border-emerald-400";
-      case "BUY":
-        return "bg-emerald-600/30 text-emerald-400 border-emerald-500/50";
-      case "NEUTRAL":
-        return "bg-amber-500/30 text-amber-300 border-amber-500/50";
-      case "SELL":
-        return "bg-rose-600/30 text-rose-400 border-rose-500/50";
-      case "STRONG SELL":
-        return "bg-rose-600 text-white font-black border-rose-400";
-      default:
-        return "bg-emerald-500 text-gray-950 font-black";
-    }
-  };
+  const canOrder = Boolean(onOpenOrderPad && market?.tradable && analysis && analysis.signal !== "NEUTRAL" && levelWarnings.length === 0);
 
   return (
     <div className="space-y-6">
-      {/* Header Banner */}
-      <div className="bg-gradient-to-r from-[#0b0e17] via-[#0f1524] to-[#0b0e17] border border-gray-800 p-6 rounded-2xl shadow-2xl relative overflow-hidden">
-        <div className="absolute right-0 top-0 bottom-0 w-1/3 bg-gradient-to-l from-emerald-500/10 to-transparent pointer-events-none"></div>
-        <div className="max-w-3xl">
-          <div className="flex items-center gap-2 mb-2">
-            <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold px-2.5 py-0.5 rounded-full uppercase tracking-wider flex items-center gap-1">
-              <Sparkles className="w-3 h-3 text-amber-300 fill-amber-300" />
-              GEMINI ANALYSIS ON LIVE MARKET DATA
-            </span>
+      <PageHeader
+        title="AI analysis"
+        description="The server loads live candles and indicators (EMA, RSI, ATR, MACD, Bollinger) and asks Gemini for a structured plan based only on that data. The current price shown is always the real one; levels that look wrong are flagged."
+      />
+
+      <Panel>
+        <form
+          className="flex flex-col gap-3 md:flex-row md:items-end"
+          onSubmit={(e) => {
+            e.preventDefault();
+            runMultiAgentAudit();
+          }}
+        >
+          <Field label="Symbol" className="md:w-72">
+            {(p) => (
+              <>
+                <Input
+                  {...p}
+                  list="tv-watchlist-symbols"
+                  value={ticker}
+                  onChange={(e) => setTicker(e.target.value.toUpperCase())}
+                  placeholder="BTCUSDT, RELIANCE, NIFTY…"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <datalist id="tv-watchlist-symbols">
+                  {WATCHLIST.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.label}
+                    </option>
+                  ))}
+                </datalist>
+              </>
+            )}
+          </Field>
+          <div>
+            <p className="mb-1.5 text-xs font-medium text-ink-2">Timeframe</p>
+            <Segmented label="Timeframe" value={timeframe} onChange={setTimeframe} options={TIMEFRAMES.map((t) => ({ value: t, label: t }))} />
           </div>
-          <h2 className="text-2xl font-black text-white tracking-tight">
-            AI trade analysis
-          </h2>
-          <p className="text-xs text-gray-300 mt-1 leading-relaxed">
-            The server loads live candles and indicators (EMA, RSI, ATR, MACD, Bollinger) for the symbol and asks Gemini for a structured
-            plan based only on that data. The current price shown is always the real one; levels that look wrong are flagged.
-          </p>
-        </div>
-
-        {/* Input Bar */}
-        <div className="mt-5 flex flex-wrap items-center gap-3">
-          <div className="flex-1 min-w-[200px]">
-            <input
-              type="text"
-              value={ticker}
-              onChange={(e) => setTicker(e.target.value.toUpperCase())}
-              placeholder="Symbol, e.g. BTCUSDT, RELIANCE, NIFTY"
-              className="w-full bg-gray-900 border border-gray-700 rounded-xl px-4 py-2.5 text-sm font-mono text-white font-bold placeholder-gray-500 focus:outline-none focus:border-emerald-500"
-            />
-          </div>
-
-          <select
-            value={timeframe}
-            onChange={(e) => setTimeframe(e.target.value)}
-            className="bg-gray-900 border border-gray-700 text-white rounded-xl px-3 py-2.5 text-xs font-mono font-semibold focus:outline-none focus:border-emerald-500"
-          >
-            <option value="5m">5m Timeframe</option>
-            <option value="15m">15m Timeframe</option>
-            <option value="1h">1h Timeframe</option>
-            <option value="4h">4h Timeframe</option>
-            <option value="1D">Daily (1D)</option>
-          </select>
-
-          <button
-            onClick={() => runMultiAgentAudit()}
-            disabled={loading}
-            className="bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-600 hover:opacity-95 text-gray-950 font-black px-6 py-2.5 rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-emerald-500/20 transition-all cursor-pointer disabled:opacity-50"
-          >
-            <Zap className="w-4 h-4 fill-gray-950" />
-            {loading ? "Analysing…" : "Run AI analysis"}
-          </button>
-        </div>
-
-        {/* Quick Chip Pickers */}
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <span className="text-[11px] text-gray-400 font-mono">Watchlist:</span>
+          <Button type="submit" variant="primary" loading={loading} disabled={!ticker.trim()} icon={<ScanSearch className="size-4" />} className="md:ml-auto">
+            {loading ? "Analysing…" : "Run analysis"}
+          </Button>
+        </form>
+        <div className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-line pt-3">
+          <span className="mr-1 text-xs text-ink-3">Analyse now:</span>
           {WATCHLIST.map((t) => (
             <button
               key={t.id}
+              type="button"
+              disabled={loading}
               onClick={() => {
                 setTicker(t.id);
                 runMultiAgentAudit(t.id);
               }}
-              className="bg-gray-800/80 hover:bg-gray-700 text-gray-300 hover:text-white px-2.5 py-1 rounded-lg text-xs font-mono font-semibold transition-all cursor-pointer border border-gray-700/50"
+              className={`h-7 rounded-md px-2.5 text-xs font-medium transition-colors disabled:opacity-50 ${
+                ticker === t.id ? "bg-ink text-ink-inverse" : "bg-hover text-ink-2 hover:text-ink"
+              }`}
             >
               {t.label}
             </button>
           ))}
         </div>
-      </div>
+      </Panel>
 
       {loading && (
-        <div className="bg-[#0e121b] border border-gray-800 p-6 rounded-2xl text-xs font-mono text-emerald-300 flex items-center gap-2">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
-          Loading live data for {ticker} and asking Gemini…
-        </div>
+        <Panel>
+          <div className="flex items-center gap-2.5 text-sm text-ink-2" role="status">
+            <Spinner className="size-4 text-ink-3" />
+            Loading live data for {running} on {timeframe} and asking the model. This usually takes a few seconds.
+          </div>
+          <div className="mt-5 space-y-3">
+            <Skeleton className="h-6 w-56" />
+            <Skeleton className="h-4 w-full max-w-2xl" />
+            <Skeleton className="h-4 w-full max-w-xl" />
+            <Skeleton className="mt-4 h-12 w-full" />
+          </div>
+        </Panel>
       )}
 
-      {/* Analysis Result Output Dashboard */}
       {analysisError && !loading && (
-        <div role="alert" className="bg-rose-500/10 border border-rose-500/40 text-rose-300 text-xs rounded-2xl p-4">
-          <strong className="font-bold">AI analysis failed.</strong> {analysisError}
-        </div>
+        <Notice tone="error" title="The analysis didn’t complete" action={<Button size="sm" onClick={() => runMultiAgentAudit()}>Try again</Button>}>
+          {analysisError}
+        </Notice>
       )}
 
-      {analysis && !loading && market && (
-        <div className="bg-blue-500/10 border border-blue-500/30 text-blue-200 text-xs rounded-2xl p-3">
-          Based on live {market.source === "angel" ? "Angel One" : "Binance"} data for {market.label} at{" "}
-          {new Date(market.asOf).toLocaleTimeString()} (price {money(market.price)}). AI output is analysis, not a guarantee; check the chart
-          before trading.
-        </div>
-      )}
-      {analysis && !loading && levelWarnings.length > 0 && (
-        <div role="alert" className="bg-amber-500/10 border border-amber-500/40 text-amber-200 text-xs rounded-2xl p-3 space-y-1">
-          <strong>These levels look wrong — do not use them as-is:</strong>
-          <ul className="list-disc list-inside">
-            {levelWarnings.map((w) => (
-              <li key={w}>{w}</li>
-            ))}
-          </ul>
-        </div>
+      {!analysis && !loading && !analysisError && (
+        <Panel>
+          <EmptyState icon={<ScanSearch className="size-6" strokeWidth={1.5} />} title="Pick a symbol to analyse">
+            You’ll get a verdict, a trade plan with stop and targets, and separate technical, macro, sentiment and risk notes.
+          </EmptyState>
+        </Panel>
       )}
 
       {analysis && !loading && (
-        <div className="space-y-6">
-          {/* Executive Summary Card */}
-          <div className="bg-[#0e131f] border border-gray-800 p-6 rounded-2xl shadow-2xl relative overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-gray-800/80 pb-5">
-              <div>
-                <div className="flex items-center gap-3">
-                  <h3 className="text-2xl font-black text-white font-mono">{analysis.ticker}</h3>
-                  <span className="text-xs font-mono text-gray-400 bg-gray-800 px-2.5 py-1 rounded-lg">
-                    {analysis.timeframe} Chart
-                  </span>
-                  <span
-                    className={`px-3 py-1 rounded-lg border text-xs tracking-wide uppercase font-mono ${getSignalBadgeColor(
-                      analysis.signal
-                    )}`}
+        <div className="space-y-5">
+          {levelWarnings.length > 0 && (
+            <Notice tone="warning" title="These levels look wrong. Don’t use them as they are.">
+              <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                {levelWarnings.map((w) => (
+                  <li key={w}>{w}</li>
+                ))}
+              </ul>
+            </Notice>
+          )}
+
+          {/* Verdict and plan */}
+          <section className="rounded-lg border border-line bg-surface">
+            <div className="grid gap-6 p-5 lg:grid-cols-[minmax(0,1fr)_260px]">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h2 className="text-lg font-semibold text-ink">{analysis.ticker}</h2>
+                  <Badge>{analysis.timeframe}</Badge>
+                  <span className={`inline-flex h-6 items-center rounded px-2 text-sm font-semibold ${VERDICT[analysis.signal]}`}>{verdictLabel(analysis.signal)}</span>
+                </div>
+                <p className="mt-3 max-w-[72ch] text-sm leading-relaxed text-ink-2">{analysis.summary}</p>
+                {market && (
+                  <p className="mt-3 text-xs text-ink-3">
+                    Based on live {market.source === "angel" ? "Angel One" : "Binance"} data for {market.label} at {clock(market.asOf, true)}, price {money(market.price)}. AI
+                    output is analysis, not a guarantee; check the chart before trading.
+                  </p>
+                )}
+              </div>
+              <div className="lg:border-l lg:border-line lg:pl-6">
+                <p className="text-xs text-ink-3">Model confidence</p>
+                <p className="num mt-0.5 text-2xl font-semibold tracking-[-0.02em] text-ink">{analysis.confidenceScore}%</p>
+                <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-hover" aria-hidden>
+                  <div className="h-full rounded-full bg-ink" style={{ width: `${Math.max(0, Math.min(100, analysis.confidenceScore))}%` }} />
+                </div>
+                <p className="mt-2 text-xs text-ink-3">Subjective, not a win probability.</p>
+              </div>
+            </div>
+
+            <div className="border-t border-line px-5 py-5">
+              <PriceLadder a={analysis} money={money} unit={market?.currency} />
+            </div>
+
+            <div className="grid border-t border-line sm:grid-cols-2 lg:grid-cols-4 [&>div]:border-line max-sm:[&>div:not(:first-child)]:border-t sm:max-lg:[&>div:nth-child(even)]:border-l sm:max-lg:[&>div:nth-child(n+3)]:border-t lg:[&>div:not(:first-child)]:border-l">
+              {(
+                [
+                  ["Entry zone", groupNumbersInText(analysis.entryZone ?? ""), "text-ink"],
+                  ["Stop loss", money(analysis.stopLoss), "text-down"],
+                  ["Risk / reward", analysis.riskRewardRatio, "text-ink"],
+                  ["Suggested risk", analysis.recommendedRisk, "text-ink"],
+                ] as const
+              ).map(([k, v, tone]) => (
+                <div key={k} className="min-w-0 px-5 py-3">
+                  <p className="text-xs text-ink-3">{k}</p>
+                  <p className={`num mt-0.5 text-sm font-medium ${tone}`}>
+                    {v}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            {(onApplySignalToChart || canOrder) && (
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-5 py-3">
+                {onApplySignalToChart && (
+                  <Button onClick={() => onApplySignalToChart(analysis.ticker)} icon={<ChartCandlestick className="size-4" />}>
+                    Show on chart
+                  </Button>
+                )}
+                {canOrder && market && (
+                  <Button
+                    variant="primary"
+                    icon={<ArrowRightLeft className="size-4" />}
+                    onClick={() =>
+                      onOpenOrderPad!({
+                        symbol: market.symbol,
+                        type: analysis.signal.includes("BUY") ? "BUY" : "SELL",
+                        entry: analysis.currentPrice,
+                        stopLoss: analysis.stopLoss,
+                        target: analysis.target2,
+                      })
+                    }
                   >
-                    {analysis.signal}
-                  </span>
-                </div>
-                <p className="text-xs text-gray-300 mt-2 max-w-2xl leading-relaxed">{analysis.summary}</p>
+                    Open {market.source === "binance" ? "Binance" : "Angel One"} order ticket
+                  </Button>
+                )}
               </div>
+            )}
+          </section>
 
-              <div className="bg-[#090d16] border border-gray-800 p-4 rounded-xl text-center min-w-[180px]">
-                <span className="text-[11px] text-gray-400 font-mono block uppercase">Model confidence</span>
-                <strong className="text-3xl font-black text-emerald-400 font-mono">{analysis.confidenceScore}%</strong>
-                <span className="text-[10px] text-gray-400 block mt-0.5">Subjective, not a win probability</span>
-              </div>
-            </div>
-
-            {/* Key Execution Levels Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mt-5 font-mono text-xs">
-              <div className="bg-gray-900/60 border border-gray-800/80 p-3 rounded-xl">
-                <span className="text-gray-400 text-[10px] block uppercase font-sans">Current Price</span>
-                <strong className="text-white text-base">{money(analysis.currentPrice)}</strong>
-              </div>
-              <div className="bg-gray-900/60 border border-gray-800/80 p-3 rounded-xl">
-                <span className="text-gray-400 text-[10px] block uppercase font-sans">Entry Zone</span>
-                <strong className="text-blue-400 text-sm">{analysis.entryZone}</strong>
-              </div>
-              <div className="bg-rose-950/20 border border-rose-500/30 p-3 rounded-xl">
-                <span className="text-rose-400 text-[10px] block uppercase font-sans">Stop Loss</span>
-                <strong className="text-rose-400 text-base">{money(analysis.stopLoss)}</strong>
-              </div>
-              <div className="bg-emerald-950/20 border border-emerald-500/30 p-3 rounded-xl">
-                <span className="text-emerald-400 text-[10px] block uppercase font-sans">Target 1 (TP1)</span>
-                <strong className="text-emerald-400 text-base">{money(analysis.target1)}</strong>
-              </div>
-              <div className="bg-emerald-950/20 border border-emerald-500/30 p-3 rounded-xl">
-                <span className="text-emerald-400 text-[10px] block uppercase font-sans">Target 2 (TP2)</span>
-                <strong className="text-emerald-300 text-base">{money(analysis.target2)}</strong>
-              </div>
-              <div className="bg-emerald-950/20 border border-emerald-500/30 p-3 rounded-xl">
-                <span className="text-emerald-400 text-[10px] block uppercase font-sans">Risk / Reward</span>
-                <strong className="text-emerald-400 text-base">{analysis.riskRewardRatio}</strong>
-              </div>
-            </div>
-
-            <div className="mt-5 flex flex-wrap items-center justify-end gap-3">
-              {onApplySignalToChart && (
-                <button
-                  onClick={() => onApplySignalToChart(analysis.ticker)}
-                  className="bg-gray-800 hover:bg-gray-700 text-gray-200 font-bold px-4 py-2 rounded-xl text-xs flex items-center gap-1.5 transition-all cursor-pointer border border-gray-700"
-                >
-                  <span>Load on Chart Terminal</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              )}
-
-              {onOpenOrderPad && market?.tradable && analysis.signal !== "NEUTRAL" && levelWarnings.length === 0 && (
-                <button
-                  onClick={() =>
-                    onOpenOrderPad({
-                      symbol: market.symbol,
-                      type: analysis.signal.includes("BUY") ? "BUY" : "SELL",
-                      entry: analysis.currentPrice,
-                      stopLoss: analysis.stopLoss,
-                      target: analysis.target2,
-                    })
-                  }
-                  className={`font-black px-4 py-2 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer text-gray-950 ${
-                    market.source === "binance" ? "bg-amber-400 hover:bg-amber-300" : "bg-emerald-500 hover:bg-emerald-400"
-                  }`}
-                >
-                  <Zap className="w-4 h-4" />
-                  <span>Open in {market.source === "binance" ? "Binance" : "Angel One"} order pad</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Detailed Cards for 4 AI Agents */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Technical Agent Card */}
-            <div className="bg-[#0e121b] border border-gray-800 p-5 rounded-2xl shadow-xl flex flex-col justify-between">
-              <div>
-                <div className="flex items-center gap-2 mb-3 pb-3 border-b border-gray-800">
-                  <div className="p-2 rounded-lg bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                    <BarChart className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h4 className="text-sm font-bold text-white">Technical Agent</h4>
-                    <p className="text-[11px] text-gray-400">Structure, Option Chain, EMA Ribbon & Order Blocks</p>
-                  </div>
-                </div>
-
-                <div className="space-y-2 text-xs font-mono mb-3">
-                  <div className="flex justify-between border-b border-gray-800/50 pb-1">
-                    <span className="text-gray-400">Primary Trend:</span>
-                    <strong className="text-emerald-400">{analysis.technicalAgent?.trend}</strong>
-                  </div>
-                  <div className="flex justify-between border-b border-gray-800/50 pb-1">
-                    <span className="text-gray-400">Key Support:</span>
-                    <strong className="text-white">{analysis.technicalAgent?.keySupport}</strong>
-                  </div>
-                  <div className="flex justify-between border-b border-gray-800/50 pb-1">
-                    <span className="text-gray-400">Key Resistance:</span>
-                    <strong className="text-white">{analysis.technicalAgent?.keyResistance}</strong>
-                  </div>
-                  <div className="flex justify-between border-b border-gray-800/50 pb-1">
-                    <span className="text-gray-400">RSI Signal:</span>
-                    <strong className="text-amber-300">{analysis.technicalAgent?.rsiReading}</strong>
-                  </div>
-                </div>
-
-                <p className="text-xs text-gray-300 leading-relaxed bg-gray-900/60 p-3 rounded-xl border border-gray-800">
-                  {analysis.technicalAgent?.commentary}
-                </p>
-              </div>
-            </div>
-
-            {/* Fundamental Agent Card */}
-            <div className="bg-[#0e121b] border border-gray-800 p-5 rounded-2xl shadow-xl flex flex-col justify-between">
-              <div>
-                <div className="flex items-center gap-2 mb-3 pb-3 border-b border-gray-800">
-                  <div className="p-2 rounded-lg bg-blue-500/20 text-blue-400 border border-blue-500/30">
-                    <Bot className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h4 className="text-sm font-bold text-white">Fundamental Agent</h4>
-                    <p className="text-[11px] text-gray-400">FII/DII Net Flows, GIFT Nifty & RBI Rates</p>
-                  </div>
-                </div>
-
-                <div className="space-y-2 text-xs font-mono mb-3">
-                  <div className="flex justify-between border-b border-gray-800/50 pb-1">
-                    <span className="text-gray-400">Macro Rating:</span>
-                    <strong className="text-blue-400">{analysis.fundamentalAgent?.macroRating}</strong>
-                  </div>
-                  <div className="flex justify-between border-b border-gray-800/50 pb-1">
-                    <span className="text-gray-400">Key Catalyst:</span>
-                    <strong className="text-white">{analysis.fundamentalAgent?.catalyst}</strong>
-                  </div>
-                </div>
-
-                <p className="text-xs text-gray-300 leading-relaxed bg-gray-900/60 p-3 rounded-xl border border-gray-800">
-                  {analysis.fundamentalAgent?.commentary}
-                </p>
-              </div>
-            </div>
-
-            {/* Sentiment Agent Card */}
-            <div className="bg-[#0e121b] border border-gray-800 p-5 rounded-2xl shadow-xl flex flex-col justify-between">
-              <div>
-                <div className="flex items-center gap-2 mb-3 pb-3 border-b border-gray-800">
-                  <div className="p-2 rounded-lg bg-purple-500/20 text-purple-400 border border-purple-500/30">
-                    <Brain className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h4 className="text-sm font-bold text-white">Sentiment Agent</h4>
-                    <p className="text-[11px] text-gray-400">NSE Option Put/Call Ratio & Domestic Flows</p>
-                  </div>
-                </div>
-
-                <div className="space-y-2 text-xs font-mono mb-3">
-                  <div className="flex justify-between border-b border-gray-800/50 pb-1">
-                    <span className="text-gray-400">Overall Bias:</span>
-                    <strong className="text-purple-300">{analysis.sentimentAgent?.overallBias}</strong>
-                  </div>
-                  <div className="flex justify-between border-b border-gray-800/50 pb-1">
-                    <span className="text-gray-400">Fear & Greed Index:</span>
-                    <strong className="text-emerald-400">{analysis.sentimentAgent?.fearGreedIndex ?? "n/a"}{analysis.sentimentAgent?.fearGreedIndex != null ? " / 100" : ""}</strong>
-                  </div>
-                </div>
-
-                <p className="text-xs text-gray-300 leading-relaxed bg-gray-900/60 p-3 rounded-xl border border-gray-800">
-                  {analysis.sentimentAgent?.commentary}
-                </p>
-              </div>
-            </div>
-
-            {/* Risk Agent Card */}
-            <div className="bg-[#0e121b] border border-gray-800 p-5 rounded-2xl shadow-xl flex flex-col justify-between">
-              <div>
-                <div className="flex items-center gap-2 mb-3 pb-3 border-b border-gray-800">
-                  <div className="p-2 rounded-lg bg-amber-500/20 text-amber-400 border border-amber-500/30">
-                    <Scale className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h4 className="text-sm font-bold text-white">Risk Agent</h4>
-                    <p className="text-[11px] text-gray-400">India VIX, Position Sizing (₹) & Stop Parameters</p>
-                  </div>
-                </div>
-
-                <div className="space-y-2 text-xs font-mono mb-3">
-                  <div className="flex justify-between border-b border-gray-800/50 pb-1">
-                    <span className="text-gray-400">Volatility Level:</span>
-                    <strong className="text-amber-400">{analysis.riskAgent?.volatilityLevel}</strong>
-                  </div>
-                  <div className="flex justify-between border-b border-gray-800/50 pb-1">
-                    <span className="text-gray-400">Rec. Account Risk:</span>
-                    <strong className="text-emerald-400">{analysis.recommendedRisk}</strong>
-                  </div>
-                </div>
-
-                <p className="text-xs text-gray-300 leading-relaxed bg-gray-900/60 p-3 rounded-xl border border-gray-800">
-                  {analysis.riskAgent?.commentary}
-                </p>
-              </div>
-            </div>
+          {/* Agent notes */}
+          <div className="grid gap-5 md:grid-cols-2">
+            <AgentPanel
+              title="Technical"
+              description="Trend, levels and momentum from the candles"
+              items={[
+                ["Trend", analysis.technicalAgent?.trend],
+                ["Support", analysis.technicalAgent?.keySupport && groupNumbersInText(analysis.technicalAgent.keySupport)],
+                ["Resistance", analysis.technicalAgent?.keyResistance && groupNumbersInText(analysis.technicalAgent.keyResistance)],
+                ["RSI", analysis.technicalAgent?.rsiReading],
+                ["MACD", analysis.technicalAgent?.macdSignal],
+              ]}
+              commentary={analysis.technicalAgent?.commentary}
+            />
+            <AgentPanel
+              title="Macro and fundamentals"
+              description="Context the model considers relevant"
+              items={[
+                ["Macro rating", analysis.fundamentalAgent?.macroRating],
+                ["Catalyst", analysis.fundamentalAgent?.catalyst],
+              ]}
+              commentary={analysis.fundamentalAgent?.commentary}
+            />
+            <AgentPanel
+              title="Sentiment"
+              description="Positioning and mood"
+              items={[
+                ["Bias", analysis.sentimentAgent?.overallBias],
+                ["Fear & greed", analysis.sentimentAgent?.fearGreedIndex != null ? `${analysis.sentimentAgent.fearGreedIndex} / 100` : "n/a"],
+              ]}
+              commentary={analysis.sentimentAgent?.commentary}
+            />
+            <AgentPanel
+              title="Risk"
+              description="Volatility and sizing"
+              items={[
+                ["Volatility", analysis.riskAgent?.volatilityLevel],
+                ["Stop distance", analysis.riskAgent?.recommendedStopPipsPercent],
+                ["Suggested account risk", analysis.recommendedRisk],
+              ]}
+              commentary={analysis.riskAgent?.commentary}
+            />
           </div>
         </div>
       )}
@@ -424,3 +308,85 @@ export const MultiAgentAnalyzer: React.FC<MultiAgentAnalyzerProps> = ({
   );
 };
 
+const AgentPanel: React.FC<{ title: string; description: string; items: [string, React.ReactNode][]; commentary?: string }> = ({ title, description, items, commentary }) => (
+  <Panel title={title} description={description}>
+    <KeyValues items={items.filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => [k, v])} />
+    {commentary && <p className="mt-4 border-t border-line pt-4 text-sm leading-relaxed text-ink-2">{commentary}</p>}
+  </Panel>
+);
+
+/** Stop, price and targets drawn to scale, so the shape of the trade is visible at a glance. */
+const PriceLadder: React.FC<{ a: AIAnalysisResult; money: (v: number) => string; unit?: "INR" | "USDT" }> = ({ a, money, unit }) => {
+  const points = [
+    { key: "Stop", short: "Stop", v: a.stopLoss, tone: "down" as const },
+    { key: "Price", short: "Price", v: a.currentPrice, tone: "ink" as const },
+    { key: "Target 1", short: "T1", v: a.target1, tone: "up" as const },
+    { key: "Target 2", short: "T2", v: a.target2, tone: "up" as const },
+    { key: "Target 3", short: "T3", v: a.target3, tone: "up" as const },
+  ].filter((p) => Number.isFinite(p.v) && p.v > 0);
+  if (points.length < 2) return null;
+
+  const lo = Math.min(...points.map((p) => p.v));
+  const hi = Math.max(...points.map((p) => p.v));
+  const span = hi - lo || 1;
+  const pos = (v: number) => 1 + ((v - lo) / span) * 98;
+  // The outermost labels hang inwards from their tick so they never spill past the card.
+  const anchor = (v: number) =>
+    v === lo ? "items-start" : v === hi ? "-translate-x-full items-end" : "-translate-x-1/2 items-center";
+  // Values closer than ~15% of the width would overlap, so every other crowded one drops to a second row.
+  const lowered = new Set<string>();
+  [...points]
+    .sort((x, y) => x.v - y.v)
+    .forEach((p, i, arr) => {
+      if (i > 0 && pos(p.v) - pos(arr[i - 1].v) < 15 && !lowered.has(arr[i - 1].key)) lowered.add(p.key);
+    });
+  const bare = (v: number) => v.toLocaleString("en-IN", { minimumFractionDigits: priceDigits(v), maximumFractionDigits: priceDigits(v) });
+  const price = points.find((p) => p.key === "Price")?.v ?? a.currentPrice;
+  const stop = a.stopLoss;
+  const farTarget = Math.max(...points.filter((p) => p.tone === "up").map((p) => (a.signal.includes("SELL") ? -p.v : p.v))) * (a.signal.includes("SELL") ? -1 : 1);
+
+  return (
+    <div>
+      <div className="mb-3 flex items-baseline justify-between gap-4 text-xs text-ink-3">
+        <p>Trade plan, to scale</p>
+        {unit && <p className="hidden sm:block">Prices in {unit === "INR" ? "₹" : unit}</p>}
+      </div>
+      {/* Desktop: horizontal ladder */}
+      <div className={`relative hidden sm:block ${lowered.size ? "h-[94px]" : "h-[72px]"}`} aria-hidden>
+        <div className="absolute inset-x-0 top-[31px] h-2 rounded-full bg-hover" />
+        {stop > 0 && (
+          <div
+            className="absolute top-[31px] h-2 bg-down/25"
+            style={{ left: `${Math.min(pos(stop), pos(price))}%`, width: `${Math.abs(pos(price) - pos(stop))}%` }}
+          />
+        )}
+        {Number.isFinite(farTarget) && (
+          <div
+            className="absolute top-[31px] h-2 bg-up/25"
+            style={{ left: `${Math.min(pos(farTarget), pos(price))}%`, width: `${Math.abs(pos(farTarget) - pos(price))}%` }}
+          />
+        )}
+        {points.map((p) => (
+          <div key={p.key} className={`absolute top-0 flex flex-col ${anchor(p.v)}`} style={{ left: `${pos(p.v)}%` }}>
+            <span title={p.key} className={`h-[18px] text-xs leading-[18px] ${p.tone === "ink" ? "font-medium text-ink" : "text-ink-3"}`}>{p.short}</span>
+            <span
+              className={`mt-1 block rounded-full ${lowered.has(p.key) ? "h-[48px]" : "h-[26px]"} ${p.tone === "ink" ? "w-[3px] bg-ink" : p.tone === "down" ? "w-0.5 bg-down" : "w-0.5 bg-up"}`}
+            />
+            <span className={`num mt-1 h-[18px] whitespace-nowrap text-xs font-medium leading-[18px] ${p.tone === "down" ? "text-down" : p.tone === "up" ? "text-up" : "text-ink"}`}>
+              {bare(p.v)}
+            </span>
+          </div>
+        ))}
+      </div>
+      {/* Mobile and screen readers: list */}
+      <dl className="num grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:sr-only">
+        {points.map((p) => (
+          <div key={p.key} className="flex justify-between gap-2">
+            <dt className="text-ink-3">{p.key}</dt>
+            <dd className={`font-medium ${p.tone === "down" ? "text-down" : p.tone === "up" ? "text-up" : "text-ink"}`}>{money(p.v)}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+};

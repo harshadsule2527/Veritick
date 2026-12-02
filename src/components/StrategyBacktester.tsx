@@ -1,8 +1,10 @@
 import React, { useState } from "react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { AlertTriangle, BarChart2, CheckCircle, Play, RefreshCw, TrendingUp, XCircle } from "lucide-react";
+import { FlaskConical, Play } from "lucide-react";
 import { api, errorMessage } from "../lib/api";
 import { WATCHLIST, timeframesFor, watchItem, type Timeframe } from "../data/watchlist";
+import { MINUS, fixed, priceDigits } from "../lib/format";
+import { Badge, Button, EmptyState, Field, Input, Notice, PageHeader, Panel, Select, Skeleton, Stat, StatStrip, TableWrap } from "./ui";
 
 interface BacktestTrade {
   tradeNumber: number;
@@ -41,7 +43,7 @@ interface BacktestResponse {
   };
 }
 
-const field = "w-full bg-gray-900 border border-gray-800 rounded-xl px-3 py-2 text-white font-semibold focus:outline-none focus:border-emerald-500";
+const EXIT_LABEL: Record<BacktestTrade["exitReason"], string> = { target: "Target", stop: "Stop", signal: "Opposite signal", end: "End of data" };
 
 export const StrategyBacktester: React.FC<{ initialSymbol?: string }> = ({ initialSymbol = "BTCUSDT" }) => {
   const [symbol, setSymbol] = useState(watchItem(initialSymbol) ? initialSymbol : "BTCUSDT");
@@ -57,7 +59,17 @@ export const StrategyBacktester: React.FC<{ initialSymbol?: string }> = ({ initi
   const source = watchItem(symbol)?.source ?? "binance";
   const allowed = timeframesFor(source);
 
-  const run = async () => {
+  const errors = {
+    bars: bars < 100 || bars > 1500 ? "Between 100 and 1,500." : undefined,
+    capital: !(capital > 0) ? "Must be more than 0." : undefined,
+    riskPct: riskPct < 0.1 || riskPct > 10 ? "Between 0.1% and 10%." : undefined,
+    feeBps: feeBps !== "" && (feeBps < 0 || feeBps > 100) ? "Between 0 and 100." : undefined,
+  };
+  const invalid = Object.values(errors).some(Boolean);
+
+  const run = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (invalid) return;
     setRunning(true);
     setError(null);
     try {
@@ -75,194 +87,220 @@ export const StrategyBacktester: React.FC<{ initialSymbol?: string }> = ({ initi
 
   const r = data?.result;
   const cur = data?.symbol.source === "angel" ? "₹" : "";
-  const money = (v: number) =>
-    `${v < 0 ? "−" : ""}${cur}${Math.abs(v).toLocaleString(cur ? "en-IN" : "en-US", { maximumFractionDigits: 2 })}${cur ? "" : " USDT"}`;
-  const pct = (v: number) => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}%`;
-  const date = (t: number) => new Date(t).toLocaleString([], { year: "2-digit", month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" });
-  const px = (v: number) => v.toLocaleString("en-IN", { maximumFractionDigits: v >= 100 ? 2 : 5 });
+  const money = (v: number) => `${v < 0 ? MINUS : ""}${cur}${Math.abs(v).toLocaleString(cur ? "en-IN" : "en-US", { maximumFractionDigits: 2 })}${cur ? "" : " USDT"}`;
+  const pct = (v: number) => `${v >= 0 ? "+" : MINUS}${Math.abs(v).toFixed(2)}%`;
+  const thisYear = new Date().getFullYear();
+  const date = (t: number) => {
+    const d = new Date(t);
+    return d.toLocaleString([], { month: "short", day: "2-digit", ...(d.getFullYear() !== thisYear ? { year: "numeric" } : {}), hour: "2-digit", minute: "2-digit" });
+  };
+  const px = (v: number) => fixed(v, priceDigits(v));
 
   return (
     <div className="space-y-6">
-      <div className="bg-[#0e121b] border border-gray-800 p-6 rounded-2xl shadow-xl space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-gray-800 pb-4">
-          <div>
-            <h3 className="text-xl font-black text-white flex items-center gap-2">
-              <BarChart2 className="w-5 h-5 text-emerald-400" /> Strategy backtester
-            </h3>
-            <p className="text-xs text-gray-400 mt-0.5 max-w-3xl">
-              Runs TradeVisor Trend v1 (the same rules as the scanner and the PineScript) on real historical candles from Binance or Angel One,
-              with fees, entries at the next open and a conservative stop-first rule when a candle touches both stop and target.
-            </p>
-          </div>
-          <button
-            onClick={run}
-            disabled={running}
-            className="bg-gradient-to-r from-emerald-500 to-teal-600 hover:opacity-90 text-gray-950 font-black px-5 py-2.5 rounded-xl text-xs flex items-center gap-2 cursor-pointer disabled:opacity-50"
-          >
-            {running ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
-            {running ? "Running…" : "Run backtest"}
-          </button>
-        </div>
+      <PageHeader
+        title="Backtest"
+        description="Runs TradeVisor Trend v1, the same rules as the scanner and the Pine script, on real historical candles. Includes fees, entries at the next open, and a conservative stop-first rule when one candle touches both stop and target."
+      />
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 text-xs font-mono">
-          <label className="block">
-            <span className="text-gray-400 block mb-1 font-sans">Symbol</span>
-            <select value={symbol} onChange={(e) => setSymbol(e.target.value)} className={field}>
-              {WATCHLIST.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.label} ({w.source === "angel" ? "NSE" : "Binance"})
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="block">
-            <span className="text-gray-400 block mb-1 font-sans">Timeframe</span>
-            <select value={allowed.includes(timeframe) ? timeframe : "1h"} onChange={(e) => setTimeframe(e.target.value as Timeframe)} className={field}>
-              {allowed.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="block">
-            <span className="text-gray-400 block mb-1 font-sans">Candles</span>
-            <input type="number" min={100} max={1500} step={100} value={bars} onChange={(e) => setBars(Number(e.target.value))} className={field} />
-          </label>
-          <label className="block">
-            <span className="text-gray-400 block mb-1 font-sans">Starting capital</span>
-            <input type="number" min={1} value={capital} onChange={(e) => setCapital(Number(e.target.value))} className={field} />
-          </label>
-          <label className="block">
-            <span className="text-gray-400 block mb-1 font-sans">Risk per trade (%)</span>
-            <input type="number" min={0.1} max={10} step={0.1} value={riskPct} onChange={(e) => setRiskPct(Number(e.target.value))} className={field} />
-          </label>
-          <label className="block">
-            <span className="text-gray-400 block mb-1 font-sans">Fee per side (bps)</span>
-            <input
-              type="number"
-              min={0}
-              max={100}
-              placeholder={source === "binance" ? "5" : "3"}
-              value={feeBps}
-              onChange={(e) => setFeeBps(e.target.value === "" ? "" : Number(e.target.value))}
-              className={field}
-            />
-          </label>
+      <Panel as="form" onSubmit={run}>
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-[minmax(0,1.5fr)_repeat(5,minmax(0,1fr))_auto] xl:items-start">
+          <Field label="Symbol" className="col-span-2 sm:col-span-1">
+            {(p) => (
+              <Select {...p} value={symbol} onChange={(e) => setSymbol(e.target.value)}>
+                {WATCHLIST.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.label} ({w.source === "angel" ? "NSE" : "Binance"})
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+          <Field label="Timeframe">
+            {(p) => (
+              <Select {...p} value={allowed.includes(timeframe) ? timeframe : "1h"} onChange={(e) => setTimeframe(e.target.value as Timeframe)}>
+                {allowed.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+          <Field label="Candles" error={errors.bars}>
+            {(p) => <Input {...p} type="number" min={100} max={1500} step={100} value={bars} onChange={(e) => setBars(Number(e.target.value))} />}
+          </Field>
+          <Field label="Starting capital" error={errors.capital}>
+            {(p) => <Input {...p} type="number" min={1} value={capital} onChange={(e) => setCapital(Number(e.target.value))} />}
+          </Field>
+          <Field label="Risk per trade" error={errors.riskPct}>
+            {(p) => <Input {...p} type="number" min={0.1} max={10} step={0.1} value={riskPct} onChange={(e) => setRiskPct(Number(e.target.value))} suffix="%" />}
+          </Field>
+          <Field label="Fee per side" error={errors.feeBps}>
+            {(p) => (
+              <Input
+                {...p}
+                type="number"
+                min={0}
+                max={100}
+                placeholder={source === "binance" ? "5" : "3"}
+                value={feeBps}
+                onChange={(e) => setFeeBps(e.target.value === "" ? "" : Number(e.target.value))}
+                suffix="bps"
+              />
+            )}
+          </Field>
+          <div className="col-span-2 sm:col-span-3 sm:flex sm:justify-end xl:col-span-1 xl:block xl:pt-[26px]">
+            <Button type="submit" variant="primary" loading={running} disabled={invalid} icon={<Play className="size-4" />} className="w-full sm:w-auto xl:w-full">
+              {running ? "Running…" : "Run backtest"}
+            </Button>
+          </div>
         </div>
-      </div>
+      </Panel>
 
       {error && (
-        <div role="alert" className="flex items-start gap-2 text-xs text-rose-200 bg-rose-500/10 border border-rose-500/40 rounded-2xl p-4">
-          <AlertTriangle className="w-4 h-4 shrink-0" /> {error}
+        <Notice tone="error" title="The backtest didn’t run" action={<Button size="sm" onClick={() => run()}>Try again</Button>}>
+          {error}
+        </Notice>
+      )}
+
+      {running && !r && (
+        <div className="space-y-4" aria-busy>
+          <Skeleton className="h-[74px] w-full rounded-lg" />
+          <Skeleton className="h-80 w-full rounded-lg" />
         </div>
       )}
 
       {!data && !error && !running && (
-        <p className="text-xs text-gray-500 text-center py-8">Pick a symbol and run a backtest. Results come from real candles every time.</p>
+        <Panel>
+          <EmptyState icon={<FlaskConical className="size-6" strokeWidth={1.5} />} title="No backtest yet">
+            Choose a symbol and settings, then run it. Results come from real candles every time.
+          </EmptyState>
+        </Panel>
       )}
 
       {r && data && (
-        <>
-          <p className="text-[11px] text-gray-400">
-            {data.symbol.label} · {data.timeframe} · {r.bars} candles from {date(r.from)} to {date(r.to)} · fee {data.settings.feeBps} bps per side ·{" "}
-            {data.rules}
+        <div className={`space-y-5 ${running ? "opacity-60 transition-opacity" : ""}`}>
+          <p className="text-sm text-ink-3">
+            <span className="font-medium text-ink">
+              {data.symbol.label}, {data.timeframe}
+            </span>{" "}
+            · {r.bars} candles from {date(r.from)} to {date(r.to)} · fee {data.settings.feeBps} bps per side. {data.rules}
           </p>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3 font-mono">
-            {[
-              ["Net return", pct(r.netProfitPercent), r.netProfitPercent >= 0 ? "text-emerald-400" : "text-rose-400"],
-              ["Buy & hold", pct(r.buyHoldPercent), "text-gray-300"],
-              ["Trades", String(r.totalTrades), "text-white"],
-              ["Win rate", `${r.winRate.toFixed(1)}%`, "text-white"],
-              ["Profit factor", r.profitFactor === null ? "—" : r.profitFactor.toFixed(2), "text-blue-400"],
-              ["Max drawdown", `−${r.maxDrawdownPercent.toFixed(2)}%`, "text-rose-400"],
-              ["Sharpe (ann.)", r.sharpeRatio === null ? "—" : r.sharpeRatio.toFixed(2), "text-purple-400"],
-              ["Fees paid", money(r.feesPaid), "text-amber-300"],
-            ].map(([label, value, tone]) => (
-              <div key={label} className="bg-[#0e121b] border border-gray-800 p-3 rounded-xl">
-                <span className="text-[11px] text-gray-400 block font-sans">{label}</span>
-                <strong className={`text-lg font-black ${tone}`}>{value}</strong>
-              </div>
-            ))}
-          </div>
+          <StatStrip dense>
+            <Stat label="Net return" value={pct(r.netProfitPercent)} tone={r.netProfitPercent >= 0 ? "text-up" : "text-down"} hint={money(r.netProfit)} />
+            <Stat label="Buy and hold" value={pct(r.buyHoldPercent)} tone="text-ink-2" />
+            <Stat label="Trades" value={String(r.totalTrades)} />
+            <Stat label="Win rate" value={`${r.winRate.toFixed(1)}%`} />
+            <Stat label="Profit factor" value={r.profitFactor === null ? "—" : r.profitFactor.toFixed(2)} />
+            <Stat label="Max drawdown" value={`${MINUS}${r.maxDrawdownPercent.toFixed(2)}%`} tone="text-down" />
+            <Stat label="Sharpe (ann.)" value={r.sharpeRatio === null ? "—" : r.sharpeRatio.toFixed(2)} />
+            <Stat label="Fees paid" value={money(r.feesPaid)} />
+          </StatStrip>
           {r.totalTrades < 20 && (
-            <p className="text-xs text-amber-200">Only {r.totalTrades} trades: too few to judge the strategy. Load more candles or a lower timeframe.</p>
+            <Notice tone="warning">
+              Only {r.totalTrades} trades, too few to judge the strategy. Load more candles or use a lower timeframe.
+            </Notice>
           )}
 
-          <div className="bg-[#0e121b] border border-gray-800 p-6 rounded-2xl shadow-2xl space-y-3">
-            <h4 className="text-sm font-bold text-white flex items-center gap-2 border-b border-gray-800 pb-3">
-              <TrendingUp className="w-4 h-4 text-emerald-400" /> Equity curve ({money(data.settings.capital)} → {money(data.settings.capital + r.netProfit)})
-            </h4>
-            <div className="h-72 w-full pt-2">
+          <Panel
+            title="Equity curve"
+            description={`${money(data.settings.capital)} to ${money(data.settings.capital + r.netProfit)}`}
+          >
+            <div className="h-72 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={r.equityCurve.map((p) => ({ ...p, label: date(p.t) }))}>
+                <AreaChart data={r.equityCurve.map((p) => ({ ...p, label: date(p.t) }))} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
                   <defs>
-                    <linearGradient id="colorEquity" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#10b981" stopOpacity={0.4} />
-                      <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                    <linearGradient id="tv-equity" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="var(--tv-ink)" stopOpacity={0.12} />
+                      <stop offset="100%" stopColor="var(--tv-ink)" stopOpacity={0} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#1f293d" />
-                  <XAxis dataKey="label" stroke="#6b7280" fontSize={10} fontFamily="monospace" minTickGap={40} />
-                  <YAxis stroke="#6b7280" fontSize={10} fontFamily="monospace" domain={["auto", "auto"]} />
-                  <Tooltip contentStyle={{ backgroundColor: "#0b0e14", borderColor: "#374151", borderRadius: 12, color: "#fff", fontSize: 12 }} />
-                  <Area type="monotone" dataKey="equity" stroke="#10b981" strokeWidth={2} fill="url(#colorEquity)" />
+                  <CartesianGrid stroke="var(--tv-grid)" vertical={false} />
+                  <XAxis dataKey="label" stroke="var(--tv-ink-3)" fontSize={11} tickLine={false} axisLine={{ stroke: "var(--tv-line)" }} minTickGap={48} />
+                  <YAxis
+                    stroke="var(--tv-ink-3)"
+                    fontSize={11}
+                    tickLine={false}
+                    axisLine={false}
+                    domain={["auto", "auto"]}
+                    width={72}
+                    tickFormatter={(v: number) => v.toLocaleString("en-IN", { maximumFractionDigits: 0 })}
+                  />
+                  <Tooltip
+                    cursor={{ stroke: "var(--tv-ink-3)", strokeDasharray: "2 3" }}
+                    formatter={(v) => [money(Number(v)), "Equity"]}
+                    contentStyle={{
+                      background: "var(--tv-raised)",
+                      border: "1px solid var(--tv-line)",
+                      borderRadius: 6,
+                      color: "var(--tv-ink)",
+                      fontSize: 12,
+                      boxShadow: "var(--tv-shadow-pop)",
+                    }}
+                    labelStyle={{ color: "var(--tv-ink-3)", marginBottom: 2 }}
+                  />
+                  <Area type="monotone" dataKey="equity" stroke="var(--tv-ink)" strokeWidth={1.5} fill="url(#tv-equity)" />
                 </AreaChart>
               </ResponsiveContainer>
             </div>
-          </div>
+          </Panel>
 
-          <div className="bg-[#0e121b] border border-gray-800 rounded-2xl p-6 shadow-xl space-y-4">
-            <h4 className="text-sm font-bold text-white border-b border-gray-800 pb-3">Trades ({r.trades.length})</h4>
+          <Panel flush title={`Trades (${r.trades.length})`} description="Newest first">
             {r.trades.length === 0 ? (
-              <p className="text-xs text-gray-500">No trades in this period.</p>
+              <EmptyState compact title="No trades in this period">
+                The rules didn’t trigger. Try more candles or another timeframe.
+              </EmptyState>
             ) : (
-              <div className="overflow-x-auto max-h-[480px]">
-                <table className="w-full text-left text-xs font-mono">
-                  <thead className="sticky top-0 bg-[#0e121b]">
-                    <tr className="border-b border-gray-800 text-gray-400 uppercase text-[10px]">
-                      <th className="py-2.5 px-3">#</th>
-                      <th className="py-2.5 px-3">Side</th>
-                      <th className="py-2.5 px-3">Entry</th>
-                      <th className="py-2.5 px-3">Exit</th>
-                      <th className="py-2.5 px-3">Exit reason</th>
-                      <th className="py-2.5 px-3">P&amp;L</th>
-                      <th className="py-2.5 px-3">Return</th>
-                      <th className="py-2.5 px-3">Result</th>
+              <TableWrap maxHeight="480px">
+                <table className="tv-table">
+                  <thead className="sticky top-0 z-[1]">
+                    <tr>
+                      <th className="is-num">#</th>
+                      <th>Side</th>
+                      <th className="is-num">Entry</th>
+                      <th className="max-xl:hidden">Entry time</th>
+                      <th className="is-num">Exit</th>
+                      <th className="max-xl:hidden">Exit time</th>
+                      <th>Exit reason</th>
+                      <th className="is-num">P&amp;L{cur ? "" : " (USDT)"}</th>
+                      <th className="is-num">Return</th>
+                      <th className="max-xl:hidden">Result</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-gray-800/60 text-gray-300">
+                  <tbody>
                     {[...r.trades].reverse().map((t) => {
                       const win = t.outcome === "WIN";
                       return (
                         <tr key={t.tradeNumber}>
-                          <td className="py-2 px-3 text-white">{t.tradeNumber}</td>
-                          <td className={`py-2 px-3 font-bold ${t.type === "BUY" ? "text-emerald-400" : "text-rose-400"}`}>{t.type}</td>
-                          <td className="py-2 px-3">
-                            {px(t.entryPrice)} <span className="text-gray-500">{date(t.entryTime)}</span>
+                          <td className="is-num text-ink-3">{t.tradeNumber}</td>
+                          <td className={t.type === "BUY" ? "text-up" : "text-down"}>{t.type === "BUY" ? "Buy" : "Sell"}</td>
+                          <td className="is-num text-ink">
+                            {px(t.entryPrice)}
+                            <div className="text-2xs font-normal text-ink-3 xl:hidden">{date(t.entryTime)}</div>
                           </td>
-                          <td className="py-2 px-3">
-                            {px(t.exitPrice)} <span className="text-gray-500">{date(t.exitTime)}</span>
+                          <td className="text-xs text-ink-3 max-xl:hidden">{date(t.entryTime)}</td>
+                          <td className="is-num text-ink">
+                            {px(t.exitPrice)}
+                            <div className="text-2xs font-normal text-ink-3 xl:hidden">{date(t.exitTime)}</div>
                           </td>
-                          <td className="py-2 px-3 text-gray-400">{t.exitReason}</td>
-                          <td className={`py-2 px-3 font-bold ${win ? "text-emerald-400" : "text-rose-400"}`}>{money(t.pnl)}</td>
-                          <td className={`py-2 px-3 ${win ? "text-emerald-400" : "text-rose-400"}`}>{pct(t.pnlPercent)}</td>
-                          <td className="py-2 px-3">
-                            <span className={`flex items-center gap-1 font-bold ${win ? "text-emerald-400" : "text-rose-400"}`}>
-                              {win ? <CheckCircle className="w-3.5 h-3.5" /> : <XCircle className="w-3.5 h-3.5" />}
-                              {t.outcome}
-                            </span>
+                          <td className="text-xs text-ink-3 max-xl:hidden">{date(t.exitTime)}</td>
+                          <td>{EXIT_LABEL[t.exitReason] ?? t.exitReason}</td>
+                          <td className={`is-num font-medium ${win ? "text-up" : "text-down"}`}>{`${t.pnl < 0 ? MINUS : ""}${cur}${fixed(Math.abs(t.pnl), 2)}`}</td>
+                          <td className={`is-num ${win ? "text-up" : "text-down"}`}>{pct(t.pnlPercent)}</td>
+                          <td className="max-xl:hidden">
+                            <Badge tone={win ? "up" : "down"}>{win ? "Win" : "Loss"}</Badge>
                           </td>
                         </tr>
                       );
                     })}
                   </tbody>
                 </table>
-              </div>
+              </TableWrap>
             )}
-          </div>
-        </>
+          </Panel>
+        </div>
       )}
     </div>
   );
