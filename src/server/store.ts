@@ -46,8 +46,47 @@ const MIGRATIONS = [
    );`,
 ];
 
+const pidAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM"; // exists but owned by another user
+  }
+};
+
+/**
+ * One server per data folder: each process keeps the database in memory and rewrites the file,
+ * so two processes on the same folder would silently overwrite each other's orders.
+ */
+function acquireLock(dir: string) {
+  const lockPath = path.join(dir, "tradevisor.lock");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      fs.writeFileSync(lockPath, String(process.pid), { flag: "wx" });
+      process.on("exit", () => {
+        try {
+          if (fs.readFileSync(lockPath, "utf8") === String(process.pid)) fs.rmSync(lockPath);
+        } catch {
+          // already gone
+        }
+      });
+      return;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+      const owner = Number(fs.readFileSync(lockPath, "utf8"));
+      if (owner === process.pid) return; // re-opened by this process
+      if (owner && pidAlive(owner)) {
+        throw new Error(`Another TradeVisor server (pid ${owner}) is already using ${dir}. Stop it first, or set a different DATA_DIR.`);
+      }
+      fs.rmSync(lockPath, { force: true }); // stale lock from a crashed process
+    }
+  }
+}
+
 export async function initStore(dataDir: string) {
   fs.mkdirSync(dataDir, { recursive: true });
+  acquireLock(path.resolve(dataDir));
   filePath = path.join(path.resolve(dataDir), "tradevisor.sqlite");
   const require = createRequire(path.join(process.cwd(), "package.json"));
   const SQL = await initSqlJs({ locateFile: (f: string) => require.resolve(`sql.js/dist/${f}`) });

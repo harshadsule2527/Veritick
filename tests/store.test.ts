@@ -40,6 +40,21 @@ describe("SQLite store", () => {
   });
 });
 
+describe("single server per data folder", () => {
+  it("refuses a data folder locked by another running process", async () => {
+    const other = fs.mkdtempSync(path.join(os.tmpdir(), "tv-lock-"));
+    fs.writeFileSync(path.join(other, "tradevisor.lock"), String(process.ppid)); // the test runner's parent is alive
+    await expect(initStore(other)).rejects.toThrow(/Another TradeVisor server/);
+  });
+
+  it("takes over a stale lock left by a crashed process", async () => {
+    const other = fs.mkdtempSync(path.join(os.tmpdir(), "tv-lock-"));
+    fs.writeFileSync(path.join(other, "tradevisor.lock"), "999999"); // no such process
+    await expect(initStore(other)).resolves.toMatch(/tradevisor\.sqlite$/);
+    expect(fs.readFileSync(path.join(other, "tradevisor.lock"), "utf8")).toBe(String(process.pid));
+  });
+});
+
 describe("state restored after restart", () => {
   it("keeps the kill switch on", async () => {
     setKillSwitch(true, "test stop");

@@ -107,6 +107,11 @@ async function startServer() {
     setInterval(keepAngelSession, 5 * 60_000).unref();
   });
 
+  server.on("error", (err: NodeJS.ErrnoException) => {
+    console.error(err.code === "EADDRINUSE" ? `[startup] Port ${config.PORT} is already in use. Is another TradeVisor server running?` : `[startup] ${err.message}`);
+    process.exit(1);
+  });
+
   // Graceful shutdown (docker stop sends SIGTERM): stop accepting requests, let in-flight orders finish.
   let stopping = false;
   const shutdown = (signal: string) => {
