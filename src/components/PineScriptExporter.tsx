@@ -34,7 +34,7 @@ export const PineScriptExporter: React.FC = () => {
     <div className="space-y-6">
       <PageHeader
         title="Pine script"
-        description="TradeVisor Trend v1 as a Pine Script v5 strategy, with the same rules as the scanner and backtester, so TradingView’s Strategy Tester can cross-check results. Its alerts send JSON in TradeVisor’s webhook format, including a stop-loss."
+        description="Veritick Trend v1 as a Pine Script v5 strategy, with the same rules as the scanner and backtester, so TradingView’s Strategy Tester can cross-check results. Its alerts send JSON in Veritick’s webhook format, including a stop-loss."
         actions={
           <>
             <Button onClick={handleDownload} icon={<Download className="size-4" />}>

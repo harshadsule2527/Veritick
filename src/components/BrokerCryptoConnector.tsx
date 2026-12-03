@@ -877,7 +877,7 @@ export const BrokerCryptoConnector: React.FC<BrokerCryptoConnectorProps> = ({
                 )}
               </Panel>
 
-              <Panel flush title="Orders placed through TradeVisor" description="In this mode, since the server started">
+              <Panel flush title="Orders placed through Veritick" description="In this mode, since the server started">
                 {!binance?.orders.length ? (
                   <EmptyState compact title="No orders yet" />
                 ) : (

@@ -5,6 +5,8 @@ import { findInstrument } from "./instruments";
 import { type Candle } from "./indicators";
 import { AngelOneLiveEngine, BinanceLiveEngine } from "./liveBrokerEngine";
 import { angelCreds } from "./tradingState";
+import { YAHOO_PROVIDER, yahooCandles, yahooSpark, yahooTicker, INDEX_YAHOO } from "./providers/yahoo";
+import { registryInstrumentsSync } from "./registry";
 
 /**
  * Real market data. Binance data is public; Angel One (NSE/BSE) data needs today's Angel One session.
@@ -20,6 +22,48 @@ export interface MarketSymbol {
   token?: string;
   assetClass: string;
   tradable: boolean;
+  /** Registry id (BINANCE:BTCUSDT, NSE:RELIANCE, INDEX:NIFTY 50) when known. */
+  registryId?: string;
+  /** Yahoo ticker used for Indian data when no Angel One session is available. */
+  yahoo?: string;
+}
+
+export const BINANCE_PROVIDER = "Binance USD-M futures (public, mainnet)";
+export const ANGEL_PROVIDER = "Angel One SmartAPI (live)";
+
+/** Registry id for a resolved symbol. */
+export function registryIdOf(sym: MarketSymbol): string {
+  if (sym.registryId) return sym.registryId;
+  if (sym.source === "binance") return `BINANCE:${sym.symbol}`;
+  if (/Index/.test(sym.assetClass)) return `INDEX:${sym.symbol}`;
+  return `${sym.exchange}:${sym.symbol.replace(/-EQ$/, "")}`;
+}
+
+function fromRegistryId(raw: string): MarketSymbol | null {
+  const m = /^(BINANCE|NSE|BSE|INDEX):(.+)$/.exec(raw);
+  if (!m) return null;
+  const [, venue, rest] = m;
+  if (venue === "BINANCE") {
+    if (!/^[A-Z0-9]{2,20}USDT$/.test(rest)) return null;
+    return { id: raw, label: `${rest.replace(/USDT$/, "")}/USDT`, source: "binance", exchange: "BINANCE", symbol: rest, assetClass: "Crypto", tradable: true, registryId: raw };
+  }
+  if (venue === "INDEX") {
+    if (!INDEX_YAHOO[rest]) return null;
+    const exchange = rest === "SENSEX" ? "BSE" : "NSE";
+    return { id: raw, label: rest, source: "angel", exchange, symbol: rest, assetClass: `${exchange} Index`, tradable: false, registryId: raw, yahoo: INDEX_YAHOO[rest] };
+  }
+  const reg = registryInstrumentsSync().find((i) => i.id === raw);
+  return {
+    id: raw,
+    label: rest,
+    source: "angel",
+    exchange: venue,
+    symbol: venue === "NSE" ? `${rest}-EQ` : rest,
+    assetClass: `${venue} Equity`,
+    tradable: reg?.tradable ?? true,
+    registryId: raw,
+    yahoo: yahooTicker(venue, rest),
+  };
 }
 
 export const INTERVAL_MS: Record<Timeframe, number> = {
@@ -44,13 +88,13 @@ export const ANGEL_LOGIN_REQUIRED = "Connect Angel One (Broker Hub) to load NSE/
 
 // ---------- Symbol resolution ----------
 
-const fromWatch = (w: WatchItem): MarketSymbol => ({ ...w });
+const fromWatch = (w: WatchItem): MarketSymbol => ({ ...w, yahoo: w.source === "angel" ? yahooTicker(w.exchange, w.symbol) : undefined });
 
 /** Accepts a watchlist id/label, a Binance symbol (BTCUSDT, BTC/USDT) or an Angel One symbol (RELIANCE, RELIANCE-EQ, RELIANCE.NS). */
 export async function resolveMarketSymbol(input: string): Promise<MarketSymbol> {
   const raw = input.trim().toUpperCase();
   const w = WATCHLIST.find((x) => x.id === raw || x.label === raw || x.symbol === raw);
-  let sym: MarketSymbol | null = w ? fromWatch(w) : null;
+  let sym: MarketSymbol | null = w ? fromWatch(w) : fromRegistryId(raw);
 
   if (!sym) {
     const compact = raw.replace(/[\s/]/g, "");
@@ -75,26 +119,31 @@ export async function resolveMarketSymbol(input: string): Promise<MarketSymbol> 
             token: inst.token,
             assetClass: inst.instrumentType === "AMXIDX" ? "Index" : inst.exchange === "NFO" || inst.exchange === "BFO" ? "F&O" : "Equity",
             tradable: inst.instrumentType !== "AMXIDX",
+            yahoo: inst.instrumentType === "AMXIDX" ? INDEX_YAHOO[inst.symbol] : inst.exchange === "NSE" || inst.exchange === "BSE" ? yahooTicker(inst.exchange, inst.symbol) : undefined,
           };
           break;
         }
       }
     }
   }
-  if (!sym) throw new HttpError(404, `Unknown symbol "${input}". Use a watchlist symbol, a Binance pair like BTCUSDT, or an NSE symbol like RELIANCE.`);
+  if (!sym) {
+    // The instrument list may not be loaded; the NSE registry still knows the company.
+    const base = raw.replace(/.NS$|-EQ$/, "");
+    if (registryInstrumentsSync().some((i) => i.id === `NSE:${base}`)) sym = fromRegistryId(`NSE:${base}`);
+  }
+  if (!sym) throw new HttpError(404, `Unknown symbol "${input}". Search the Markets page, or use a Binance pair like BTCUSDT or an NSE symbol like RELIANCE.`);
   if (sym.source === "angel" && !sym.token) {
-    const inst = await findInstrument(sym.exchange, sym.symbol).catch((err) => {
-      throw new HttpError(503, (err as Error).message);
-    });
-    if (!inst) throw new HttpError(404, `${sym.symbol} was not found in Angel One's instrument list.`);
-    sym.token = inst.token;
+    // The token is only needed for Angel One data; Yahoo covers the instrument without it.
+    const inst = await findInstrument(sym.exchange, sym.symbol).catch(() => undefined);
+    if (inst) sym.token = inst.token;
+    else if (!sym.yahoo) throw new HttpError(404, `${sym.symbol} was not found in Angel One's instrument list.`);
   }
   return sym;
 }
 
 // ---------- Candles ----------
 
-const candleCache = new Map<string, { at: number; candles: Candle[] }>();
+const candleCache = new Map<string, { at: number; candles: Candle[]; provider: string }>();
 
 function istString(ms: number) {
   const d = new Date(ms + 5.5 * 3600_000);
@@ -102,21 +151,35 @@ function istString(ms: number) {
 }
 
 /** Returns closed candles plus the still-forming last candle (if any) separately. */
-export async function getCandles(sym: MarketSymbol, tf: Timeframe, limit: number): Promise<{ closed: Candle[]; forming: Candle | null }> {
+export async function getCandles(
+  sym: MarketSymbol,
+  tf: Timeframe,
+  limit: number
+): Promise<{ closed: Candle[]; forming: Candle | null; provider: string }> {
   if (!timeframesFor(sym.source).includes(tf)) throw new HttpError(400, `${tf} candles are not available for ${sym.label}.`);
   const key = `${sym.source}:${sym.exchange}:${sym.symbol}:${tf}:${limit}`;
-  const ttl = tf === "1m" ? 5_000 : 20_000;
+  const ttl = tf === "1m" ? 5_000 : sym.source === "binance" ? 20_000 : 60_000;
   const hit = candleCache.get(key);
   let candles: Candle[];
+  let provider: string;
   if (hit && Date.now() - hit.at < ttl) {
     candles = hit.candles;
+    provider = hit.provider;
   } else {
     if (sym.source === "binance") {
+      provider = BINANCE_PROVIDER;
       candles = await BinanceLiveEngine.getKlines("MAINNET", sym.symbol, BINANCE_INTERVAL[tf], Math.min(limit + 1, 1500)).catch((err) => {
         throw new HttpError(502, (err as Error).message);
       });
+    } else if (!sym.token || !(await ensureAngelSession().catch(() => null))) {
+      if (!sym.yahoo) throw new HttpError(409, ANGEL_LOGIN_REQUIRED);
+      provider = YAHOO_PROVIDER;
+      candles = await yahooCandles(sym.yahoo, tf, limit + 1).catch((err) => {
+        throw new HttpError(502, `${YAHOO_PROVIDER} candles failed: ${(err as Error).message}`);
+      });
+      if (!candles.length) throw new HttpError(502, `No candles returned for ${sym.label}.`);
     } else {
-      if (!(await ensureAngelSession())) throw new HttpError(409, ANGEL_LOGIN_REQUIRED);
+      provider = ANGEL_PROVIDER;
       const days = Math.min(ANGEL_MAX_DAYS[tf]!, Math.ceil((limit / NSE_BARS_PER_DAY[tf]!) * 1.6) + 5);
       const now = Date.now();
       candles = await AngelOneLiveEngine.getCandles(angelCreds(), {
@@ -129,14 +192,15 @@ export async function getCandles(sym: MarketSymbol, tf: Timeframe, limit: number
         throw new HttpError(502, `Angel One candles failed: ${(err as Error).message}`);
       });
     }
-    candleCache.set(key, { at: Date.now(), candles });
+    candleCache.set(key, { at: Date.now(), candles, provider });
   }
   const now = Date.now();
   const last = candles[candles.length - 1];
-  // NSE daily candles are stamped at 00:00 IST but close at 15:30; treat today's as forming.
-  const forming = last && last.t + INTERVAL_MS[tf] > now ? last : null;
+  // Indian daily candles are stamped at 00:00 IST (Angel One) or 09:15 IST (Yahoo) and close at 15:30 IST.
+  const closesAt = (c: Candle) => (sym.source === "angel" && tf === "1D" ? Math.floor((c.t + 5.5 * 3600_000) / 86_400_000) * 86_400_000 + 10 * 3600_000 : c.t + INTERVAL_MS[tf]);
+  const forming = last && closesAt(last) > now ? last : null;
   const closed = (forming ? candles.slice(0, -1) : candles).slice(-limit);
-  return { closed, forming };
+  return { closed, forming, provider };
 }
 
 // ---------- Quotes ----------
@@ -147,6 +211,7 @@ export interface Quote {
   changePercent: number;
   high: number;
   low: number;
+  provider?: string;
 }
 
 let quoteCache: { at: number; quotes: Record<string, Quote>; unavailable: Record<string, string> } | null = null;
@@ -169,7 +234,17 @@ export async function getWatchlistQuotes() {
   const angelItems = WATCHLIST.filter((w) => w.source === "angel");
   const session = await ensureAngelSession().catch(() => null);
   if (!session) {
-    for (const w of angelItems) unavailable[w.id] = ANGEL_LOGIN_REQUIRED;
+    // No broker session: delayed Yahoo quotes, clearly labelled as such by the provider field.
+    try {
+      const rows = await yahooSpark(angelItems.map((w) => yahooTicker(w.exchange, w.symbol)), "5d");
+      for (const w of angelItems) {
+        const q = rows.find((r) => r.ticker === yahooTicker(w.exchange, w.symbol));
+        if (q) quotes[w.id] = { last: q.last, change: q.change, changePercent: q.changePercent, high: q.last, low: q.last, provider: YAHOO_PROVIDER };
+        else unavailable[w.id] = ANGEL_LOGIN_REQUIRED;
+      }
+    } catch {
+      for (const w of angelItems) unavailable[w.id] = ANGEL_LOGIN_REQUIRED;
+    }
   } else {
     try {
       const resolved = await Promise.all(angelItems.map((w) => resolveMarketSymbol(w.id)));

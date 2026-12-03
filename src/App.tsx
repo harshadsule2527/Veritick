@@ -1,22 +1,36 @@
-import React, { useCallback, useEffect, useState } from "react";
-import { CandlestickChart } from "./components/CandlestickChart";
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { SignalScanner } from "./components/SignalScanner";
-import { MultiAgentAnalyzer } from "./components/MultiAgentAnalyzer";
-import { StrategyBacktester } from "./components/StrategyBacktester";
-import { PineScriptExporter } from "./components/PineScriptExporter";
-import { RiskCalculator } from "./components/RiskCalculator";
-import { AngelOneConnector } from "./components/AngelOneConnector";
 import { AIChatDrawer } from "./components/AIChatDrawer";
 import { LoginScreen } from "./components/LoginScreen";
-import { AppShell, ALL_PAGES, type PageId } from "./components/layout/AppShell";
-import { BrandMark } from "./components/layout/Brand";
+import { AppShell, ALL_PAGES } from "./components/layout/AppShell";
+import { BRAND, BrandMark } from "./components/layout/Brand";
+import { SearchDialog } from "./components/intel/SearchDialog";
 import { ConfirmProvider, Spinner, ToastProvider, useToast } from "./components/ui";
 import { api, UNAUTHORIZED_EVENT } from "./lib/api";
 import { TradingStateProvider } from "./lib/tradingState";
-import { watchItem } from "./data/watchlist";
+import { navigate, useRoute, type PageId } from "./lib/nav";
+import { WATCHLIST, watchItem } from "./data/watchlist";
+import { Overview } from "./pages/Overview";
+import { Markets } from "./pages/Markets";
+import { Analysis, timeframesForId } from "./pages/Analysis";
+import { Scanner } from "./pages/Scanner";
+// Heavier, less-visited pages load on demand (the backtester's charting library, the broker console).
+const StrategyBacktester = lazy(() => import("./components/StrategyBacktester").then((m) => ({ default: m.StrategyBacktester })));
+const PineScriptExporter = lazy(() => import("./components/PineScriptExporter").then((m) => ({ default: m.PineScriptExporter })));
+const RiskCalculator = lazy(() => import("./components/RiskCalculator").then((m) => ({ default: m.RiskCalculator })));
+const AngelOneConnector = lazy(() => import("./components/AngelOneConnector").then((m) => ({ default: m.AngelOneConnector })));
+const Lab = lazy(() => import("./pages/Lab").then((m) => ({ default: m.Lab })));
+const Performance = lazy(() => import("./pages/Performance").then((m) => ({ default: m.Performance })));
+const Settings = lazy(() => import("./pages/Settings").then((m) => ({ default: m.Settings })));
+
+const PageFallback = () => (
+  <div className="flex items-center gap-2 py-16 text-sm text-ink-3">
+    <Spinner /> Loading…
+  </div>
+);
 import type { Signal, Timeframe } from "./types";
 
-/** What gets pre-filled into a broker order pad from a signal or an AI analysis. */
+/** What gets pre-filled into a broker order pad from a signal or an analysis. */
 export interface OrderPrefill {
   symbol: string; // broker symbol: BTCUSDT or RELIANCE-EQ
   type: "BUY" | "SELL";
@@ -25,20 +39,17 @@ export interface OrderPrefill {
   target?: number;
 }
 
-const TITLES: Record<PageId, string> = {
-  terminal: "Terminal",
-  angelone: "Trade",
-  "ai-analysis": "AI analysis",
-  backtester: "Backtest",
-  pinescript: "Pine script",
-  calculator: "Position size",
+/** Built-in watchlist ids (used by the live strategy's scanner and backtester) to registry ids. */
+export const watchToRegistry = (watchId: string) => {
+  const w = watchItem(watchId);
+  if (!w) return watchId;
+  if (w.source === "binance") return `BINANCE:${w.symbol}`;
+  if (w.assetClass === "NSE Index") return `INDEX:${w.symbol}`;
+  return `NSE:${w.symbol.replace(/-EQ$/, "")}`;
 };
+const registryToWatch = (id: string) => WATCHLIST.find((w) => watchToRegistry(w.id) === id)?.id;
 
-/** The page lives in the URL hash so reloads and the back button keep your place. */
-function pageFromHash(): PageId {
-  const slug = window.location.hash.replace(/^#\/?/, "");
-  return ALL_PAGES.find((p) => p.slug === slug)?.id ?? "terminal";
-}
+const REGISTRY_ID = /^(BINANCE|NSE|BSE|INDEX):[A-Z0-9 &._-]{1,40}$/;
 
 export default function App() {
   const [auth, setAuth] = useState<"checking" | "in" | "out">("checking");
@@ -74,33 +85,68 @@ export default function App() {
   );
 }
 
+const stored = (k: string, fallback: string) => {
+  try {
+    return localStorage.getItem(k) ?? fallback;
+  } catch {
+    return fallback;
+  }
+};
+
 function Console({ onSignedOut }: { onSignedOut: () => void }) {
   const toast = useToast();
-  const [page, setPage] = useState<PageId>(pageFromHash);
-  const [selectedTicker, setSelectedTicker] = useState<string>("BTCUSDT");
-  const [timeframe, setTimeframe] = useState<Timeframe>("1h");
-  const [isAIChatOpen, setIsAIChatOpen] = useState<boolean>(false);
+  const route = useRoute();
+  const page: PageId = route.page;
+  const [instrument, setInstrumentState] = useState<string>(() => {
+    const i = route.params.get("i")?.toUpperCase();
+    return i && REGISTRY_ID.test(i) ? i : stored("vt:instrument", "BINANCE:BTCUSDT");
+  });
+  const [timeframe, setTimeframeState] = useState<Timeframe>(() => (route.params.get("tf") as Timeframe | null) ?? (stored("vt:timeframe", "1h") as Timeframe));
+  const [isAIChatOpen, setIsAIChatOpen] = useState(false);
   const [prefill, setPrefill] = useState<OrderPrefill | null>(null);
+  const [search, setSearch] = useState<{ open: boolean; onPick: (id: string) => void }>({ open: false, onPick: () => undefined });
+  const prevPage = useRef(page);
+
+  // The analysis URL (#/analysis?i=NSE:RELIANCE&tf=1D) is the source of truth when present.
+  useEffect(() => {
+    const i = route.params.get("i")?.toUpperCase();
+    const tf = route.params.get("tf") as Timeframe | null;
+    if (i && REGISTRY_ID.test(i) && i !== instrument) setInstrumentState(i);
+    if (tf && ["1m", "5m", "15m", "1h", "4h", "1D"].includes(tf) && tf !== timeframe) setTimeframeState(tf);
+  }, [route]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    const onHash = () => {
-      setPage(pageFromHash());
-      window.scrollTo({ top: 0 });
-    };
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, []);
+    try {
+      localStorage.setItem("vt:instrument", instrument);
+      localStorage.setItem("vt:timeframe", timeframe);
+    } catch {
+      /* private mode */
+    }
+  }, [instrument, timeframe]);
 
   useEffect(() => {
-    document.title = `${TITLES[page]} · TradeVisor`;
-  }, [page]);
+    if (prevPage.current !== page) window.scrollTo({ top: 0 });
+    prevPage.current = page;
+    const title = ALL_PAGES.find((p) => p.id === page)?.label ?? "Overview";
+    document.title = `${page === "analysis" ? instrument.replace(/^\w+:/, "") : title} · ${BRAND.name}`;
+  }, [page, instrument]);
 
-  const navigate = useCallback((p: PageId) => {
-    const slug = ALL_PAGES.find((x) => x.id === p)?.slug ?? "terminal";
-    if (window.location.hash !== `#/${slug}`) window.location.hash = `/${slug}`;
-    setPage(p);
-    window.scrollTo({ top: 0 });
-  }, []);
+  const go = useCallback((p: PageId) => navigate(p, p === "analysis" ? { i: instrument, tf: timeframe } : undefined), [instrument, timeframe]);
+
+  const selectInstrument = useCallback(
+    (id: string) => {
+      setInstrumentState(id);
+      navigate("analysis", { i: id, tf: timeframesForId(id).includes(timeframe) ? timeframe : "1h" });
+    },
+    [timeframe]
+  );
+
+  const setTimeframe = (tf: Timeframe) => {
+    setTimeframeState(tf);
+    if (page === "analysis") navigate("analysis", { i: instrument, tf }, { replace: true });
+  };
+
+  const openSearch = useCallback((onPick?: (id: string) => void) => setSearch({ open: true, onPick: onPick ?? selectInstrument }), [selectInstrument]);
 
   const handleLogout = async () => {
     try {
@@ -110,26 +156,16 @@ function Console({ onSignedOut }: { onSignedOut: () => void }) {
     }
   };
 
-  const handleCopySignal = (sig: Signal) => {
-    const text = `${sig.ticker} ${sig.timeframe} ${sig.type} @ ${sig.entry} | stop ${sig.stopLoss} | targets ${sig.target1} / ${sig.target2} / ${sig.target3} (TradeVisor Trend v1)`;
-    navigator.clipboard.writeText(text);
-    toast(`Copied ${sig.ticker} signal`);
-  };
-
-  const handleAnalyzeTicker = (ticker: string) => {
-    setSelectedTicker(ticker);
-    navigate("ai-analysis");
-  };
-
-  const handleApplySignalToChart = (ticker: string) => {
-    setSelectedTicker(ticker);
-    navigate("terminal");
-  };
-
   const openOrderPad = (p: OrderPrefill) => {
     setPrefill(p);
-    navigate("angelone");
+    navigate("trade");
     toast(`Loaded ${p.symbol} into the order ticket. Review it before sending.`);
+  };
+
+  const handleCopySignal = (sig: Signal) => {
+    const text = `${sig.ticker} ${sig.timeframe} ${sig.type} @ ${sig.entry} | stop ${sig.stopLoss} | targets ${sig.target1} / ${sig.target2} / ${sig.target3} (${BRAND.name} Trend v1)`;
+    navigator.clipboard.writeText(text);
+    toast(`Copied ${sig.ticker} signal`);
   };
 
   const handleExecuteSignal = (sig: Signal) => {
@@ -137,29 +173,39 @@ function Console({ onSignedOut }: { onSignedOut: () => void }) {
     openOrderPad({ symbol: w?.symbol ?? sig.ticker, type: sig.type, entry: sig.entry, stopLoss: sig.stopLoss, target: sig.target2 });
   };
 
+  const selectedWatchId = registryToWatch(instrument) ?? "BTCUSDT";
+
   return (
     <AppShell
       page={page}
-      onNavigate={navigate}
-      selectedTicker={selectedTicker}
-      onSelectTicker={setSelectedTicker}
+      onNavigate={go}
+      selectedId={instrument}
+      onSelectInstrument={selectInstrument}
+      onOpenSearch={() => openSearch()}
       onOpenAIChat={() => setIsAIChatOpen(true)}
       onLogout={handleLogout}
     >
-      {page === "terminal" && (
-        <div className="space-y-6">
-          <CandlestickChart ticker={selectedTicker} timeframe={timeframe} setTimeframe={setTimeframe} onAnalyzeTicker={handleAnalyzeTicker} />
-          <SignalScanner
-            selectedTicker={selectedTicker}
-            onSelectTicker={setSelectedTicker}
-            onAnalyzeTicker={handleAnalyzeTicker}
-            onCopySignal={handleCopySignal}
-            onExecuteAngelOne={handleExecuteSignal}
-          />
-        </div>
+      <Suspense fallback={<PageFallback />}>
+      {page === "overview" && <Overview />}
+      {page === "markets" && <Markets params={route.params} />}
+      {page === "analysis" && <Analysis instrumentId={instrument} timeframe={timeframe} onTimeframe={setTimeframe} onOpenSearch={() => openSearch()} onOpenOrderPad={openOrderPad} />}
+      {page === "scanner" && (
+        <Scanner
+          params={route.params}
+          strategySignals={
+            <SignalScanner
+              selectedTicker={selectedWatchId}
+              onSelectTicker={(w) => selectInstrument(watchToRegistry(w))}
+              onAnalyzeTicker={(w) => selectInstrument(watchToRegistry(w))}
+              onCopySignal={handleCopySignal}
+              onExecuteAngelOne={handleExecuteSignal}
+            />
+          }
+        />
       )}
-
-      {page === "angelone" && (
+      {page === "lab" && <Lab params={route.params} instrumentId={instrument} onOpenSearch={openSearch} liveBacktest={<StrategyBacktester initialSymbol={selectedWatchId} />} />}
+      {page === "performance" && <Performance />}
+      {page === "trade" && (
         <AngelOneConnector
           initialSymbol={prefill?.symbol}
           initialType={prefill?.type}
@@ -169,16 +215,13 @@ function Console({ onSignedOut }: { onSignedOut: () => void }) {
           onShowToast={(m) => toast(m)}
         />
       )}
+      {page === "pine" && <PineScriptExporter />}
+      {page === "position-size" && <RiskCalculator />}
+      {page === "settings" && <Settings onOpenSearch={openSearch} />}
+      </Suspense>
 
-      {page === "ai-analysis" && (
-        <MultiAgentAnalyzer initialTicker={selectedTicker} onApplySignalToChart={handleApplySignalToChart} onOpenOrderPad={openOrderPad} />
-      )}
-
-      {page === "backtester" && <StrategyBacktester initialSymbol={selectedTicker} />}
-      {page === "pinescript" && <PineScriptExporter />}
-      {page === "calculator" && <RiskCalculator />}
-
-      <AIChatDrawer isOpen={isAIChatOpen} onClose={() => setIsAIChatOpen(false)} currentTicker={selectedTicker} />
+      <SearchDialog open={search.open} onClose={() => setSearch((s) => ({ ...s, open: false }))} onPick={search.onPick} />
+      <AIChatDrawer isOpen={isAIChatOpen} onClose={() => setIsAIChatOpen(false)} currentTicker={instrument} context={{ timeframe, page }} />
     </AppShell>
   );
 }

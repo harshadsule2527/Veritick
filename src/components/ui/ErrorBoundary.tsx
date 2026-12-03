@@ -11,7 +11,7 @@ export class ErrorBoundary extends React.Component<{ resetKey?: string; children
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
-    console.error("[TradeVisor] page crashed", error, info.componentStack);
+    console.error("[Veritick] page crashed", error, info.componentStack);
   }
 
   componentDidUpdate(prev: { resetKey?: string }) {

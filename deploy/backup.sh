@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Daily backup of the TradeVisor database (orders, audit trail, kill switch).
+# Daily backup of the Veritick database (orders, audit trail, kill switch).
 # Run from the repo directory on the server, e.g. cron:  15 2 * * * cd /opt/tradevisor-ai && ./deploy/backup.sh
 set -eu
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/tradevisor}"

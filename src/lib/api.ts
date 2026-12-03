@@ -1,4 +1,4 @@
-/** Fetch wrapper for the TradeVisor API: adds the anti-CSRF header and turns failures into errors. */
+/** Fetch wrapper for the Veritick API: adds the anti-CSRF header and turns failures into errors. */
 
 export class ApiError extends Error {
   constructor(
@@ -26,7 +26,7 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
       body: hasBody ? JSON.stringify(opts.body) : undefined,
     });
   } catch {
-    throw new ApiError("Cannot reach the TradeVisor server. Check your connection.", 0);
+    throw new ApiError("Cannot reach the Veritick server. Check your connection.", 0);
   }
 
   let data: any = null;

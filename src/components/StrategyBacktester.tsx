@@ -100,7 +100,7 @@ export const StrategyBacktester: React.FC<{ initialSymbol?: string }> = ({ initi
     <div className="space-y-6">
       <PageHeader
         title="Backtest"
-        description="Runs TradeVisor Trend v1, the same rules as the scanner and the Pine script, on real historical candles. Includes fees, entries at the next open, and a conservative stop-first rule when one candle touches both stop and target."
+        description="Runs Veritick Trend v1, the same rules as the scanner and the Pine script, on real historical candles. Includes fees, entries at the next open, and a conservative stop-first rule when one candle touches both stop and target."
       />
 
       <Panel as="form" onSubmit={run}>

@@ -1,21 +1,26 @@
 import React from "react";
 
 /** Page title, one line on what the page is for, and the page's main actions. */
-export const PageHeader: React.FC<{ title: string; description?: React.ReactNode; actions?: React.ReactNode; meta?: React.ReactNode }> = ({
+export const PageHeader: React.FC<{ title: string; eyebrow?: string; description?: React.ReactNode; actions?: React.ReactNode; meta?: React.ReactNode }> = ({
   title,
+  eyebrow,
   description,
   actions,
   meta,
 }) => (
-  <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-    <div className="min-w-0">
-      <div className="flex flex-wrap items-center gap-2.5">
-        <h1 className="text-lg font-semibold tracking-[-0.01em] text-ink">{title}</h1>
-        {meta}
+  <div>
+    <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+      <div className="min-w-0">
+        {eyebrow && <p className="tv-eyebrow mb-1">{eyebrow}</p>}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h1 className="font-serif text-xl font-medium tracking-[-0.01em] text-ink">{title}</h1>
+          {meta}
+        </div>
+        {description && <p className="mt-1 max-w-[72ch] text-sm text-ink-3">{description}</p>}
       </div>
-      {description && <p className="mt-1 max-w-[68ch] text-sm text-ink-3">{description}</p>}
+      {actions && <div className="flex flex-wrap items-center gap-2 md:justify-end">{actions}</div>}
     </div>
-    {actions && <div className="flex flex-wrap items-center gap-2 md:justify-end">{actions}</div>}
+    <div className="tv-ruler mt-4" aria-hidden />
   </div>
 );
 
@@ -35,7 +40,7 @@ export const Panel: React.FC<{
     {(title || actions) && (
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-line px-4 py-3">
         <div className="min-w-0">
-          {title && <h2 className="text-sm font-semibold text-ink">{title}</h2>}
+          {title && <h2 className="text-sm font-semibold tracking-[-0.005em] text-ink">{title}</h2>}
           {description && <p className="mt-0.5 text-xs text-ink-3">{description}</p>}
         </div>
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
@@ -67,7 +72,7 @@ export const Stat: React.FC<{ label: React.ReactNode; value: React.ReactNode; hi
   loading,
 }) => (
   <div className="min-w-0 px-4 py-3">
-    <p className="truncate text-xs text-ink-3">{label}</p>
+    <p className="tv-eyebrow truncate">{label}</p>
     {loading ? (
       <div className="tv-skeleton mt-1.5 h-6 w-24" />
     ) : (
@@ -116,7 +121,7 @@ export function Tabs<T extends string>({
               aria-selected={active}
               onClick={() => onChange(t.value)}
               className={`flex h-10 shrink-0 items-center gap-2 border-b-2 text-sm font-medium transition-colors duration-100 ${
-                active ? "border-ink text-ink" : "border-transparent text-ink-3 hover:text-ink-2"
+                active ? "border-accent text-ink" : "border-transparent text-ink-3 hover:text-ink-2"
               }`}
             >
               {t.label}

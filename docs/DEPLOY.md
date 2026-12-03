@@ -1,4 +1,4 @@
-# Deploying TradeVisor AI
+# Deploying Veritick
 
 One small Linux server with a **fixed public IP** in India, running Docker. Caddy in front
 handles HTTPS automatically. Expect about an hour the first time.
@@ -92,7 +92,7 @@ To avoid typing `DOMAIN` each time, put `DOMAIN=trade.yourdomain.com` in a file 
 3. **Angel One:** connect (or let auto-login do it). The header shows NSE quotes and the NIFTY chart loads.
 4. **Binance testnet:** switch to *Testnet*, place a small MARKET order with a stop-loss and a take-profit.
    On testnet.binancefuture.com, confirm the position **and both conditional orders**. Then close it from
-   TradeVisor and confirm the conditional orders were cancelled.
+   Veritick and confirm the conditional orders were cancelled.
 5. **Kill switch:** turn it on, restart (`docker compose restart app`), and confirm it's still on. Turn it off.
 6. Only then set `LIVE_TRADING_ENABLED=true`, run `docker compose up -d`, switch to *LIVE*, and place one
    minimum-size order with a stop-loss on each broker. Check them in the brokers' own apps.

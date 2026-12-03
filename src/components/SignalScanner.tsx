@@ -119,7 +119,7 @@ export const SignalScanner: React.FC<SignalScannerProps> = ({ selectedTicker, on
       }
       description={
         <>
-          {data?.strategy ?? "TradeVisor Trend v1."} Signals from the last 5 closed candles of the watchlist: mechanical rules, not predictions.
+          {data?.strategy ?? "Veritick Trend v1."} Signals from the last 5 closed candles of the watchlist: mechanical rules, not predictions.
           {data && ` Scanned ${new Date(data.generatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.`}
         </>
       }

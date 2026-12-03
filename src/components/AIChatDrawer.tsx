@@ -9,19 +9,20 @@ interface AIChatDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   currentTicker: string;
+  context?: { timeframe?: string; page?: string; backtest?: string };
 }
 
 type Msg = ChatMessage & { error?: boolean };
 
 const now = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
-export const AIChatDrawer: React.FC<AIChatDrawerProps> = ({ isOpen, onClose, currentTicker }) => {
+export const AIChatDrawer: React.FC<AIChatDrawerProps> = ({ isOpen, onClose, currentTicker, context }) => {
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const label = watchItem(currentTicker)?.label ?? currentTicker;
+  const label = watchItem(currentTicker)?.label ?? currentTicker.replace(/^(BINANCE|NSE|BSE|INDEX):/, "");
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -42,7 +43,7 @@ export const AIChatDrawer: React.FC<AIChatDrawerProps> = ({ isOpen, onClose, cur
     setInput("");
     setLoading(true);
     try {
-      const data = await api<{ reply: string }>("/api/ai-chat", { body: { message: prompt, currentTicker } });
+      const data = await api<{ reply: string }>("/api/ai-chat", { body: { message: prompt, currentTicker, context } });
       setMessages((prev) => [...prev, { id: `a-${Date.now()}`, sender: "ai", text: data.reply, timestamp: now() }]);
     } catch (err) {
       setMessages((prev) => [...prev, { id: `e-${Date.now()}`, sender: "ai", text: errorMessage(err), timestamp: now(), error: true }]);
@@ -53,9 +54,10 @@ export const AIChatDrawer: React.FC<AIChatDrawerProps> = ({ isOpen, onClose, cur
   };
 
   const suggestions = [
-    `Is ${label} overbought on the 1h chart?`,
+    `Is ${label} overbought on the ${context?.timeframe ?? "1h"} chart?`,
     `Where would a sensible stop loss for ${label} be?`,
-    "How do I install the TradeVisor Pine script on TradingView?",
+    `What does the engine's evidence say about ${label} right now?`,
+    "How do I install the Veritick Pine script on TradingView?",
   ];
 
   return (
@@ -74,7 +76,7 @@ export const AIChatDrawer: React.FC<AIChatDrawerProps> = ({ isOpen, onClose, cur
         {messages.length === 0 ? (
           <div className="flex h-full flex-col justify-end">
             <p className="text-sm text-ink-2">
-              Ask about {label}, indicator settings, position sizing or the strategy. Answers come from Gemini and are analysis, not advice.
+              Ask about {label}, indicator settings, position sizing or the strategy. Answers come from Gemini, grounded in live data and the engine's report; the AI cannot make its own predictions. Analysis, not advice.
             </p>
             <div className="mt-4 flex flex-col items-start gap-2">
               {suggestions.map((s) => (
