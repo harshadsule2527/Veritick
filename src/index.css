@@ -7,79 +7,87 @@
 @import "@fontsource/ibm-plex-sans/latin-ext-400.css";
 @import "@fontsource/ibm-plex-sans/latin-ext-500.css";
 @import "@fontsource/ibm-plex-sans/latin-ext-600.css";
+@import "@fontsource/ibm-plex-serif/latin-500.css";
+@import "@fontsource/ibm-plex-serif/latin-ext-500.css";
 @import "@fontsource/ibm-plex-mono/latin-400.css";
 @import "@fontsource/ibm-plex-mono/latin-500.css";
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 /*
- * TradeVisor design tokens.
- * The interface is ink on a cool canvas. Colour is reserved for information:
- * market direction (up / down), warnings, and the trading mode.
+ * Veritick design tokens — "instrument" language.
+ * Graphite and paper neutrals, hairline rules, square-ish corners and tabular numbers.
+ * One brass accent marks brand, selection and focus. Every other colour carries information:
+ * up / down, warnings, the trading mode, and evidence that agrees or disagrees.
  */
 :root {
   color-scheme: light;
-  --tv-canvas: #f3f4f6;
-  --tv-surface: #ffffff;
-  --tv-sunken: #f6f7f9;
+  --tv-canvas: #f4f3ef;
+  --tv-surface: #fcfbf8;
+  --tv-sunken: #efede7;
   --tv-raised: #ffffff;
-  --tv-hover: #eef0f3;
-  --tv-line: #e3e6ea;
-  --tv-line-strong: #c9ced6;
-  --tv-ink: #121417;
-  --tv-ink-2: #4b525d;
-  --tv-ink-3: #7b838f;
-  --tv-ink-inverse: #ffffff;
-  --tv-up: #0a7f53;
-  --tv-up-soft: #e3f4ec;
-  --tv-down: #c8323a;
-  --tv-down-soft: #fbe9ea;
-  --tv-warn: #9a5b00;
-  --tv-warn-soft: #fbf0dc;
-  --tv-live: #d0272f;
-  --tv-focus: #121417;
+  --tv-hover: #e9e6de;
+  --tv-line: #dedad0;
+  --tv-line-strong: #c4bfb2;
+  --tv-ink: #17181a;
+  --tv-ink-2: #4a4c50;
+  --tv-ink-3: #7a7c80;
+  --tv-ink-inverse: #fcfbf8;
+  --tv-accent: #9a6b1f;
+  --tv-accent-soft: #f1e6d1;
+  --tv-up: #0b7a5c;
+  --tv-up-soft: #dcefe7;
+  --tv-down: #c23b2e;
+  --tv-down-soft: #f7e2de;
+  --tv-warn: #b4500f;
+  --tv-warn-soft: #f8e6d6;
+  --tv-live: #c8241f;
+  --tv-focus: #9a6b1f;
   /* Chart series: distinct from up/down so indicators never read as P&L. */
-  --tv-series-1: #2f62d0;
-  --tv-series-2: #b0337b;
-  --tv-series-3: #7458c0;
-  --tv-series-4: #c4741d;
-  --tv-series-5: #8a929d;
-  --tv-grid: #edf0f3;
-  --tv-shadow-pop: 0 1px 2px rgb(16 18 22 / 0.06), 0 8px 24px rgb(16 18 22 / 0.12);
+  --tv-series-1: #2d5d8a;
+  --tv-series-2: #9a6b1f;
+  --tv-series-3: #6b5a9e;
+  --tv-series-4: #3f7f7a;
+  --tv-series-5: #8f8b82;
+  --tv-grid: #ebe8e0;
+  --tv-shadow-pop: 0 1px 2px rgb(23 24 26 / 0.06), 0 10px 28px rgb(23 24 26 / 0.12);
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --tv-canvas: #0f1114;
-  --tv-surface: #16191d;
-  --tv-sunken: #121417;
-  --tv-raised: #1c2025;
-  --tv-hover: #1f2329;
-  --tv-line: #262a31;
-  --tv-line-strong: #363b44;
-  --tv-ink: #eceef1;
-  --tv-ink-2: #a6adb7;
-  --tv-ink-3: #717983;
-  --tv-ink-inverse: #121417;
-  --tv-up: #34b97f;
-  --tv-up-soft: #12271e;
-  --tv-down: #f0625f;
-  --tv-down-soft: #2c1617;
-  --tv-warn: #e3a645;
-  --tv-warn-soft: #2a2112;
-  --tv-live: #f04a4f;
-  --tv-focus: #eceef1;
-  --tv-series-1: #6f9bff;
-  --tv-series-2: #e46fb2;
-  --tv-series-3: #a78cf0;
-  --tv-series-4: #e99a46;
-  --tv-series-5: #7d858f;
-  --tv-grid: #1e2227;
-  --tv-shadow-pop: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 32px rgb(0 0 0 / 0.5);
+  --tv-canvas: #0d0e10;
+  --tv-surface: #141518;
+  --tv-sunken: #101113;
+  --tv-raised: #1a1c20;
+  --tv-hover: #1e2024;
+  --tv-line: #26282d;
+  --tv-line-strong: #383b41;
+  --tv-ink: #ebe9e4;
+  --tv-ink-2: #a8a7a2;
+  --tv-ink-3: #75756f;
+  --tv-ink-inverse: #121315;
+  --tv-accent: #d6a654;
+  --tv-accent-soft: #2a2215;
+  --tv-up: #3dbf91;
+  --tv-up-soft: #10261e;
+  --tv-down: #ef6a5b;
+  --tv-down-soft: #2d1714;
+  --tv-warn: #f08a3c;
+  --tv-warn-soft: #2c1c10;
+  --tv-live: #f04a43;
+  --tv-focus: #d6a654;
+  --tv-series-1: #6f9fd0;
+  --tv-series-2: #d6a654;
+  --tv-series-3: #a593e0;
+  --tv-series-4: #6fbdb5;
+  --tv-series-5: #7d7c76;
+  --tv-grid: #1b1d21;
+  --tv-shadow-pop: 0 1px 2px rgb(0 0 0 / 0.45), 0 14px 36px rgb(0 0 0 / 0.55);
 }
 
 @theme inline {
   --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-serif: "IBM Plex Serif", ui-serif, Georgia, serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
 
   --color-canvas: var(--tv-canvas);
@@ -93,6 +101,8 @@
   --color-ink-2: var(--tv-ink-2);
   --color-ink-3: var(--tv-ink-3);
   --color-ink-inverse: var(--tv-ink-inverse);
+  --color-accent: var(--tv-accent);
+  --color-accent-soft: var(--tv-accent-soft);
   --color-up: var(--tv-up);
   --color-up-soft: var(--tv-up-soft);
   --color-down: var(--tv-down);
@@ -101,7 +111,7 @@
   --color-warn-soft: var(--tv-warn-soft);
   --color-live: var(--tv-live);
 
-  /* Type scale for a dense app UI (14px base). */
+  /* Type scale for a dense analytical UI (14px base). */
   --text-2xs: 0.6875rem;
   --text-2xs--line-height: 1rem;
   --text-xs: 0.75rem;
@@ -119,10 +129,11 @@
   --text-2xl: 2rem;
   --text-2xl--line-height: 2.25rem;
 
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
-  --radius-xl: 12px;
+  /* Instrument-panel corners: crisp, never pill-shaped. */
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --radius-xl: 6px;
 
   --shadow-pop: var(--tv-shadow-pop);
 }
@@ -170,10 +181,10 @@
     font-variant-numeric: tabular-nums;
   }
   .tv-table th {
-    @apply h-9 px-3 text-xs font-medium whitespace-nowrap text-ink-3 border-b border-line bg-surface;
+    @apply h-8 px-3 text-2xs font-medium uppercase tracking-[0.06em] whitespace-nowrap text-ink-3 border-b border-line bg-surface;
   }
   .tv-table td {
-    @apply h-11 px-3 whitespace-nowrap border-b border-line text-ink-2;
+    @apply h-10 px-3 whitespace-nowrap border-b border-line text-ink-2;
   }
   .tv-table tbody tr:last-child td {
     @apply border-b-0;
@@ -272,4 +283,35 @@
     transition-duration: 1ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* Section label: the small uppercase eyebrow used above figures and panels. */
+.tv-eyebrow {
+  @apply text-2xs font-medium uppercase tracking-[0.08em] text-ink-3;
+}
+/* The ruler: a hairline with tick marks, the brand motif under page titles. */
+.tv-ruler {
+  height: 6px;
+  background-image:
+    linear-gradient(var(--tv-line-strong), var(--tv-line-strong)),
+    repeating-linear-gradient(90deg, var(--tv-line-strong) 0 1px, transparent 1px 12px);
+  background-size: 100% 1px, 100% 5px;
+  background-position: 0 100%, 0 0;
+  background-repeat: no-repeat;
+}
+/* Probability meter: a 0-100% track with a tick at 50%. */
+.tv-meter {
+  position: relative;
+  height: 6px;
+  background: var(--tv-sunken);
+  box-shadow: inset 0 0 0 1px var(--tv-line);
+}
+.tv-meter::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -3px;
+  bottom: -3px;
+  width: 1px;
+  background: var(--tv-ink-3);
 }

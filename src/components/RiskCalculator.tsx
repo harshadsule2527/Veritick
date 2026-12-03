@@ -126,7 +126,7 @@ export const RiskCalculator: React.FC = () => {
 
               <div className="mt-4 space-y-2">
                 {overBalance && <Notice tone="error">The margin needed is more than your account balance. Lower the risk per trade or check the leverage.</Notice>}
-                {rr > 0 && rr < 2 && <Notice tone="warning">Reward to risk is below 2 : 1. TradeVisor’s risk rules recommend at least 2 : 1 for positive long-run expectancy.</Notice>}
+                {rr > 0 && rr < 2 && <Notice tone="warning">Reward to risk is below 2 : 1. Veritick’s risk rules recommend at least 2 : 1 for positive long-run expectancy.</Notice>}
               </div>
             </div>
           )}

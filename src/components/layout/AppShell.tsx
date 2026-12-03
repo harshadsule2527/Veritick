@@ -1,73 +1,81 @@
 import React, { useEffect, useState } from "react";
 import {
+  Activity,
   ArrowRightLeft,
   Calculator,
   ChartCandlestick,
   FileCode,
   FlaskConical,
+  Gauge,
+  LayoutList,
   LogOut,
   Menu,
   MessageSquare,
   Moon,
   ScanSearch,
+  Search,
+  Settings as SettingsIcon,
   Sun,
   X,
 } from "lucide-react";
 import { api } from "../../lib/api";
 import { useTheme } from "../../lib/theme";
 import { useTradingState } from "../../lib/tradingState";
-import { WATCHLIST, type WatchItem } from "../../data/watchlist";
 import { fixed, MINUS, priceDigits, clock } from "../../lib/format";
-import { Button, ErrorBoundary, IconButton, Segmented, StatusDot } from "../ui";
-import { Wordmark } from "./Brand";
+import type { RegistryInstrument } from "../../lib/intel";
+import { useWatchlists } from "../../lib/watchlists";
+import { href, type PageId } from "../../lib/nav";
+import { Button, ErrorBoundary, IconButton, StatusDot } from "../ui";
+import { BRAND, Wordmark } from "./Brand";
 
-export type PageId = "terminal" | "angelone" | "ai-analysis" | "backtester" | "pinescript" | "calculator";
+export type { PageId };
 
-export const NAV: { group: string; items: { id: PageId; slug: string; label: string; icon: React.ElementType }[] }[] = [
+export const NAV: { group: string; items: { id: PageId; label: string; icon: React.ElementType }[] }[] = [
   {
-    group: "Trading",
+    group: "Research",
     items: [
-      { id: "terminal", slug: "terminal", label: "Terminal", icon: ChartCandlestick },
-      { id: "angelone", slug: "trade", label: "Trade", icon: ArrowRightLeft },
-      { id: "ai-analysis", slug: "analysis", label: "AI analysis", icon: ScanSearch },
+      { id: "overview", label: "Overview", icon: Gauge },
+      { id: "markets", label: "Markets", icon: LayoutList },
+      { id: "analysis", label: "Analysis", icon: ChartCandlestick },
+      { id: "scanner", label: "Scanner", icon: ScanSearch },
     ],
   },
   {
-    group: "Tools",
+    group: "Evidence",
     items: [
-      { id: "backtester", slug: "backtest", label: "Backtest", icon: FlaskConical },
-      { id: "pinescript", slug: "pine", label: "Pine script", icon: FileCode },
-      { id: "calculator", slug: "position-size", label: "Position size", icon: Calculator },
+      { id: "lab", label: "Strategy lab", icon: FlaskConical },
+      { id: "performance", label: "Performance", icon: Activity },
+    ],
+  },
+  {
+    group: "Execution",
+    items: [
+      { id: "trade", label: "Trade", icon: ArrowRightLeft },
+      { id: "position-size", label: "Position size", icon: Calculator },
+      { id: "pine", label: "Pine script", icon: FileCode },
     ],
   },
 ];
-export const ALL_PAGES = NAV.flatMap((g) => g.items);
+export const ALL_PAGES: { id: PageId; label: string; icon: React.ElementType }[] = [...NAV.flatMap((g) => g.items), { id: "settings", label: "Settings", icon: SettingsIcon }];
 
-interface Quote {
-  last: number;
-  change: number;
-  changePercent: number;
-}
-interface WatchlistResponse {
-  items: WatchItem[];
-  quotes: Record<string, Quote>;
-  unavailable: Record<string, string>;
+interface MarketStatus {
   nse: { open: boolean; note: string };
   asOf: string;
 }
 
 const MODE_LABEL = { SIMULATION: "Paper trading", TESTNET: "Binance testnet", LIVE: "Live, real money" } as const;
 
-function useWatchlist() {
-  const [market, setMarket] = useState<WatchlistResponse | null>(null);
+/** NSE session status from the existing market endpoint, refreshed every minute. */
+function useMarketStatus() {
+  const [market, setMarket] = useState<MarketStatus | null>(null);
   useEffect(() => {
     let cancelled = false;
     const load = () =>
-      api<WatchlistResponse>("/api/market/watchlist")
+      api<MarketStatus>("/api/market/watchlist")
         .then((d) => !cancelled && setMarket(d))
         .catch(() => undefined);
     load();
-    const timer = setInterval(() => document.visibilityState === "visible" && load(), 15_000);
+    const timer = setInterval(() => document.visibilityState === "visible" && load(), 60_000);
     return () => {
       cancelled = true;
       clearInterval(timer);
@@ -76,18 +84,48 @@ function useWatchlist() {
   return market;
 }
 
+/** Quotes for the first watchlist, from the instrument registry. */
+function useStripQuotes(ids: string[] | undefined) {
+  const [items, setItems] = useState<RegistryInstrument[] | null>(null);
+  const [asOf, setAsOf] = useState<number | null>(null);
+  const key = ids?.join(",") ?? "";
+  useEffect(() => {
+    if (!key) {
+      setItems(ids ? [] : null);
+      return;
+    }
+    let cancelled = false;
+    const load = () =>
+      api<{ items: RegistryInstrument[] }>(`/api/registry/instruments?ids=${encodeURIComponent(key)}`)
+        .then((d) => {
+          if (cancelled) return;
+          setItems(d.items);
+          setAsOf(Date.now());
+        })
+        .catch(() => undefined);
+    load();
+    const timer = setInterval(() => document.visibilityState === "visible" && load(), 20_000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { items, asOf };
+}
+
 interface AppShellProps {
   page: PageId;
   onNavigate: (p: PageId) => void;
-  selectedTicker: string;
-  onSelectTicker: (t: string) => void;
+  selectedId: string;
+  onSelectInstrument: (id: string) => void;
+  onOpenSearch: () => void;
   onOpenAIChat: () => void;
   onLogout: () => void;
   children: React.ReactNode;
 }
 
-export const AppShell: React.FC<AppShellProps> = ({ page, onNavigate, selectedTicker, onSelectTicker, onOpenAIChat, onLogout, children }) => {
-  const market = useWatchlist();
+export const AppShell: React.FC<AppShellProps> = ({ page, onNavigate, selectedId, onSelectInstrument, onOpenSearch, onOpenAIChat, onLogout, children }) => {
+  const market = useMarketStatus();
   const { trading } = useTradingState();
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -102,6 +140,23 @@ export const AppShell: React.FC<AppShellProps> = ({ page, onNavigate, selectedTi
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [menuOpen]);
+
+  // Ctrl/Cmd+K or "/" opens instrument search from anywhere.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        onOpenSearch();
+      } else if (e.key === "/" && !typing) {
+        e.preventDefault();
+        onOpenSearch();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onOpenSearch]);
 
   return (
     <div className="min-h-dvh lg:pl-60">
@@ -125,7 +180,7 @@ export const AppShell: React.FC<AppShellProps> = ({ page, onNavigate, selectedTi
       )}
 
       <div className="sticky top-0 z-20">
-        <EnvironmentBand onReview={() => go("angelone")} />
+        <EnvironmentBand onReview={() => go("trade")} />
         <header className="border-b border-line bg-surface/95 backdrop-blur-[6px] supports-[backdrop-filter]:bg-surface/85">
           <div className="flex h-12 items-center gap-2 px-3 lg:hidden">
             <IconButton label="Open navigation" onClick={() => setMenuOpen(true)}>
@@ -136,19 +191,23 @@ export const AppShell: React.FC<AppShellProps> = ({ page, onNavigate, selectedTi
               {trading && trading.mode !== "SIMULATION" && (
                 <span className={`mr-1 text-xs font-medium ${trading.mode === "LIVE" ? "text-live" : "text-warn"}`}>{trading.mode === "LIVE" ? "Live" : "Testnet"}</span>
               )}
+              <IconButton label="Search instruments" onClick={onOpenSearch}>
+                <Search className="size-[18px]" />
+              </IconButton>
               <IconButton label="Ask AI" onClick={onOpenAIChat}>
                 <MessageSquare className="size-[18px]" />
               </IconButton>
             </div>
           </div>
-          <Watchlist market={market} selected={selectedTicker} onSelect={onSelectTicker} onOpenAIChat={onOpenAIChat} />
+          <Watchlist selected={selectedId} onSelect={onSelectInstrument} onOpenAIChat={onOpenAIChat} onOpenSearch={onOpenSearch} onManage={() => go("settings")} />
         </header>
       </div>
 
       <main id="main" className="mx-auto w-full max-w-[1360px] px-4 pb-16 pt-6 sm:px-6 lg:px-8">
         <ErrorBoundary resetKey={page}>{children}</ErrorBoundary>
         <p className="mt-12 border-t border-line pt-4 text-xs text-ink-3">
-          Market data from Binance (public) and Angel One (needs a session). Signals are rule-based and AI output is analysis, not a guarantee.
+          {BRAND.name} · Market data from Binance (public), Angel One (with a session) and Yahoo Finance (delayed, unofficial). Predictions are validated statistical estimates and the AI only narrates them:
+          research, not investment advice.
         </p>
       </main>
     </div>
@@ -160,7 +219,7 @@ export const AppShell: React.FC<AppShellProps> = ({ page, onNavigate, selectedTi
 const Sidebar: React.FC<{
   page: PageId;
   onNavigate: (p: PageId) => void;
-  market: WatchlistResponse | null;
+  market: MarketStatus | null;
   onLogout: () => void;
   onClose?: () => void;
 }> = ({ page, onNavigate, market, onLogout, onClose }) => {
@@ -181,15 +240,15 @@ const Sidebar: React.FC<{
 
       <nav className="tv-scroll flex-1 overflow-y-auto px-3 pb-4" aria-label="Main">
         {NAV.map((g) => (
-          <div key={g.group} className="mt-4 first:mt-2">
-            <p className="px-2 pb-1.5 text-xs text-ink-3">{g.group}</p>
+          <div key={g.group} className="mt-5 first:mt-2">
+            <p className="tv-eyebrow px-2 pb-1.5">{g.group}</p>
             <ul className="space-y-0.5">
               {g.items.map((item) => {
                 const active = item.id === page;
                 return (
                   <li key={item.id}>
                     <a
-                      href={`#/${item.slug}`}
+                      href={href(item.id)}
                       onClick={(e) => {
                         e.preventDefault();
                         onNavigate(item.id);
@@ -199,7 +258,7 @@ const Sidebar: React.FC<{
                         active ? "bg-hover text-ink" : "text-ink-2 hover:bg-hover/70 hover:text-ink"
                       }`}
                     >
-                      {active && <span className="absolute -left-3 top-2 bottom-2 w-[3px] rounded-r bg-ink" aria-hidden />}
+                      {active && <span className="absolute -left-3 top-2 bottom-2 w-[3px] rounded-r bg-accent" aria-hidden />}
                       <item.icon className={`size-[18px] shrink-0 ${active ? "text-ink" : "text-ink-3 group-hover:text-ink-2"}`} strokeWidth={1.75} />
                       {item.label}
                     </a>
@@ -214,7 +273,7 @@ const Sidebar: React.FC<{
       <div className="shrink-0 space-y-3 border-t border-line px-4 py-4 text-xs">
         <button
           type="button"
-          onClick={() => onNavigate("angelone")}
+          onClick={() => onNavigate("trade")}
           className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-hover"
           title="Trading mode (change it on the Trade page)"
         >
@@ -238,9 +297,12 @@ const Sidebar: React.FC<{
             <dd className="text-ink-2">24/7</dd>
           </div>
         </dl>
-        <div className="flex items-center gap-1 pt-1">
-          <Button variant="ghost" size="sm" onClick={toggle} icon={theme === "dark" ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />} className="-ml-2.5">
-            {theme === "dark" ? "Light" : "Dark"}
+        <div className="flex items-center gap-0.5 pt-1">
+          <IconButton size="sm" label={theme === "dark" ? "Light theme" : "Dark theme"} onClick={toggle} className="-ml-1.5">
+            {theme === "dark" ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
+          </IconButton>
+          <Button variant="ghost" size="sm" onClick={() => onNavigate("settings")} icon={<SettingsIcon className="size-3.5" />} aria-current={page === "settings" ? "page" : undefined}>
+            Settings
           </Button>
           <Button variant="ghost" size="sm" onClick={onLogout} icon={<LogOut className="size-3.5" />} className="ml-auto -mr-2.5">
             Sign out
@@ -280,71 +342,80 @@ const EnvironmentBand: React.FC<{ onReview: () => void }> = ({ onReview }) => {
 // ---------- Watchlist strip ----------
 
 const Watchlist: React.FC<{
-  market: WatchlistResponse | null;
   selected: string;
   onSelect: (id: string) => void;
   onOpenAIChat: () => void;
-}> = ({ market, selected, onSelect, onOpenAIChat }) => {
-  const [group, setGroup] = useState<"ALL" | "INDIA" | "CRYPTO">("ALL");
-  const items = WATCHLIST.filter((w) => group === "ALL" || (group === "INDIA" ? w.source === "angel" : w.source === "binance"));
-  const angelMissing = market && WATCHLIST.some((w) => w.source === "angel" && market.unavailable[w.id]);
+  onOpenSearch: () => void;
+  onManage: () => void;
+}> = ({ selected, onSelect, onOpenAIChat, onOpenSearch, onManage }) => {
+  const lists = useWatchlists();
+  const first = lists?.[0];
+  const { items, asOf } = useStripQuotes(first?.items);
 
   return (
     <div className="flex h-12 items-center gap-3 border-t border-line px-3 sm:px-4 lg:border-t-0 lg:px-6">
-      <Segmented
-        size="sm"
-        label="Watchlist group"
-        value={group}
-        onChange={setGroup}
-        options={[
-          { value: "ALL", label: "All" },
-          { value: "INDIA", label: "NSE" },
-          { value: "CRYPTO", label: "Crypto" },
-        ]}
-        className="shrink-0"
-      />
+      <span className="hidden shrink-0 lg:block">
+        <button
+          type="button"
+          onClick={onOpenSearch}
+          className="flex h-8 w-40 items-center gap-2 whitespace-nowrap rounded-md border border-line-strong bg-surface px-2.5 text-left text-xs text-ink-3 transition-colors hover:border-ink-3 xl:w-60"
+        >
+          <Search className="size-3.5 shrink-0" />
+          <span className="xl:hidden">Search</span>
+          <span className="hidden xl:inline">Search any instrument</span>
+          <kbd className="ml-auto rounded-sm border border-line px-1 text-2xs">Ctrl K</kbd>
+        </button>
+      </span>
+      <button type="button" onClick={onManage} className="tv-eyebrow shrink-0 hover:text-ink" title="Manage watchlists">
+        {first?.name ?? "Watchlist"}
+      </button>
       <div className="relative min-w-0 flex-1">
         <ul className="no-scrollbar flex items-center gap-0.5 overflow-x-auto" aria-label="Watchlist">
-          {items.map((w) => {
-            const q = market?.quotes[w.id];
-            const active = w.id === selected;
+          {first?.items.map((id) => {
+            const q = items?.find((i) => i.id === id);
+            const active = id === selected;
+            const label = q?.symbol ?? id.replace(/^\w+:/, "");
             return (
-              <li key={w.id} className="shrink-0">
+              <li key={id} className="shrink-0">
                 <button
                   type="button"
-                  onClick={() => onSelect(w.id)}
+                  onClick={() => onSelect(id)}
                   aria-pressed={active}
-                  title={market?.unavailable[w.id]}
-                  className={`flex h-8 items-baseline gap-2 rounded-md px-2.5 text-xs transition-colors duration-100 ${
-                    active ? "bg-hover text-ink" : "text-ink-2 hover:bg-hover/70"
-                  }`}
+                  className={`flex h-8 items-baseline gap-2 rounded-md px-2.5 text-xs transition-colors duration-100 ${active ? "bg-hover text-ink" : "text-ink-2 hover:bg-hover/70"}`}
                 >
-                  <span className={`font-medium ${active ? "text-ink" : "text-ink-2"}`}>{w.label}</span>
-                  {q ? (
+                  <span className={`font-medium ${active ? "text-ink" : "text-ink-2"}`}>{label}</span>
+                  {q?.metrics.last !== undefined ? (
                     <>
                       <span className="num text-ink">
-                        {w.source === "angel" ? "₹" : ""}
-                        {fixed(q.last, priceDigits(q.last))}
+                        {q.currency === "INR" ? "₹" : ""}
+                        {fixed(q.metrics.last, priceDigits(q.metrics.last))}
                       </span>
-                      <span className={`num font-medium ${q.changePercent >= 0 ? "text-up" : "text-down"}`}>
-                        {q.changePercent >= 0 ? "+" : MINUS}
-                        {Math.abs(q.changePercent).toFixed(2)}%
-                      </span>
+                      {q.metrics.changePercent !== undefined && (
+                        <span className={`num font-medium ${q.metrics.changePercent >= 0 ? "text-up" : "text-down"}`}>
+                          {q.metrics.changePercent >= 0 ? "+" : MINUS}
+                          {Math.abs(q.metrics.changePercent).toFixed(2)}%
+                        </span>
+                      )}
                     </>
                   ) : (
-                    <span className="text-ink-3">{market ? "No quote" : "…"}</span>
+                    <span className="text-ink-3">{items ? "No quote" : "…"}</span>
                   )}
                 </button>
               </li>
             );
           })}
+          {first && first.items.length === 0 && (
+            <li className="text-xs text-ink-3">
+              Empty watchlist.{" "}
+              <button type="button" className="underline" onClick={onManage}>
+                Add instruments
+              </button>
+            </li>
+          )}
         </ul>
         <div className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-surface to-transparent" aria-hidden />
       </div>
-      <span className="hidden shrink-0 text-xs text-ink-3 xl:inline" title={angelMissing ? "NSE quotes need an Angel One session" : undefined}>
-        {angelMissing ? "NSE needs Angel One · " : ""}
-        {market ? `Updated ${clock(market.asOf, true)}` : "Loading quotes…"}
-      </span>
+      <span className="hidden shrink-0 text-xs text-ink-3 xl:inline">{asOf ? `Updated ${clock(asOf, true)}` : "Loading quotes…"}</span>
       {/* Wrapped: Button's own inline-flex would override a `hidden` class. Phones use the top-bar icon instead. */}
       <span className="hidden shrink-0 lg:block">
         <Button variant="secondary" size="sm" onClick={onOpenAIChat} icon={<MessageSquare className="size-3.5" />}>

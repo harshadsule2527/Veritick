@@ -7,4 +7,5 @@ coverage/
 .env*
 !.env.example
 .cache/
-data/
+/data/
+scripts/.local/

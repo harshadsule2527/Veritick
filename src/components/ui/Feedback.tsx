@@ -59,7 +59,7 @@ export const EmptyState: React.FC<{ title: string; children?: React.ReactNode; a
   </div>
 );
 
-type BadgeTone = "neutral" | "up" | "down" | "warn" | "live" | "solid";
+type BadgeTone = "neutral" | "up" | "down" | "warn" | "live" | "solid" | "accent" | "outline";
 
 const BADGE: Record<BadgeTone, string> = {
   neutral: "bg-hover text-ink-2",
@@ -68,6 +68,8 @@ const BADGE: Record<BadgeTone, string> = {
   warn: "bg-warn-soft text-warn",
   live: "bg-live text-white",
   solid: "bg-ink text-ink-inverse",
+  accent: "bg-accent-soft text-accent",
+  outline: "border border-line-strong text-ink-2",
 };
 
 export const Badge: React.FC<{ tone?: BadgeTone; children: React.ReactNode; className?: string; dot?: boolean; title?: string }> = ({

@@ -1,7 +1,7 @@
 import React from "react";
 import { Spinner } from "./Feedback";
 
-type Variant = "primary" | "secondary" | "ghost" | "danger" | "danger-soft" | "buy" | "sell";
+type Variant = "primary" | "accent" | "secondary" | "ghost" | "danger" | "danger-soft" | "buy" | "sell";
 type Size = "sm" | "md" | "lg";
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
@@ -14,6 +14,7 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 
 const VARIANT: Record<Variant, string> = {
   primary: "bg-ink text-ink-inverse hover:bg-ink/85 active:bg-ink/75",
+  accent: "bg-accent text-ink-inverse hover:bg-accent/90 active:bg-accent/80",
   secondary: "bg-surface text-ink border border-line-strong hover:bg-hover active:bg-line",
   ghost: "text-ink-2 hover:text-ink hover:bg-hover active:bg-line",
   danger: "bg-down text-white hover:bg-down/90 active:bg-down/80",

@@ -1,10 +1,10 @@
-// TradeVisor Trend v1 for TradingView. Same rules as src/server/strategy.ts (scanner and backtester).
-export const PINE_FILENAME = "TradeVisor_Trend_v1.pine";
+// Veritick Trend v1 for TradingView. Same rules as src/server/strategy.ts (scanner and backtester).
+export const PINE_FILENAME = "Veritick_Trend_v1.pine";
 
 export const TRADEVISOR_PINESCRIPT_V5 = `//@version=5
-strategy("TradeVisor Trend v1", overlay=true, initial_capital=100000, commission_type=strategy.commission.percent, commission_value=0.05, pyramiding=0)
+strategy("Veritick Trend v1", overlay=true, initial_capital=100000, commission_type=strategy.commission.percent, commission_value=0.05, pyramiding=0)
 
-// Same rules as the TradeVisor scanner and backtester:
+// Same rules as the Veritick scanner and backtester:
 //   BUY  when EMA(20) crosses above EMA(50) and RSI(14) is between 50 and 70
 //   SELL when EMA(20) crosses below EMA(50) and RSI(14) is between 30 and 50
 //   Stop 1.5 x ATR(14) from entry, take profit at 2R, reverse on an opposite signal.
@@ -17,7 +17,7 @@ stopAtr = input.float(1.5, "Stop (x ATR)", minval=0.1, step=0.1)
 exitR   = input.float(2.0, "Take profit (R multiple)", minval=0.5, step=0.5)
 riskPct = input.float(1.0, "Risk per trade (% of equity)", minval=0.1, maxval=10, step=0.1)
 
-grpHook   = "TradeVisor webhook alerts"
+grpHook   = "Veritick webhook alerts"
 hookQty   = input.float(0.001, "Order quantity sent in alerts", minval=0, group=grpHook)
 hookSym   = input.string("", "Broker symbol (blank = chart ticker)", group=grpHook)
 hookToken = input.string("YOUR_WEBHOOK_SECRET", "Webhook secret", group=grpHook)
@@ -51,7 +51,7 @@ plot(emaSlow, "EMA slow", color=color.new(color.blue, 0), linewidth=2)
 plotshape(longSignal, "BUY", shape.labelup, location.belowbar, color.new(color.green, 0), text="BUY", textcolor=color.white, size=size.small)
 plotshape(shortSignal, "SELL", shape.labeldown, location.abovebar, color.new(color.red, 0), text="SELL", textcolor=color.white, size=size.small)
 
-// Alert payloads match TradeVisor's /api/webhooks/binance format. Create one alert on this
+// Alert payloads match Veritick's /api/webhooks/binance format. Create one alert on this
 // strategy with "alert() function calls only" and your server's webhook URL.
 sym = hookSym == "" ? syminfo.ticker : hookSym
 payload(action, stopPrice) =>

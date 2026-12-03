@@ -42,7 +42,7 @@ export interface OrderContext {
   source: "ui" | "webhook";
 }
 
-// Orders placed through TradeVisor, per mode (in memory until the Phase 3 database).
+// Orders placed through Veritick, per mode (in memory until the Phase 3 database).
 const orderLog: Record<TradingMode, OrderRecord[]> = { SIMULATION: [], TESTNET: [], LIVE: [] };
 
 function record(mode: TradingMode, order: OrderRecord) {
@@ -279,7 +279,7 @@ async function placeOnBinance(
     Promise.all([BinanceLiveEngine.isHedgeMode(creds), BinanceLiveEngine.getPositions(creds)])
   );
   if (hedge) {
-    throw new HttpError(400, "Your Binance futures account is in Hedge Mode. TradeVisor supports One-way Mode only; switch it in Binance's futures preferences.");
+    throw new HttpError(400, "Your Binance futures account is in Hedge Mode. Veritick supports One-way Mode only; switch it in Binance's futures preferences.");
   }
   const orderSide = input.side === "BUY" ? "LONG" : "SHORT";
   const opposite = positions.find((p) => p.symbol === input.symbol && p.side !== orderSide);

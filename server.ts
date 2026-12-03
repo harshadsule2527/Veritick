@@ -11,6 +11,11 @@ import { brokersRouter } from "./src/server/routes/brokers";
 import { marketRouter } from "./src/server/routes/market";
 import { tradingRouter } from "./src/server/routes/trading";
 import { webhooksRouter } from "./src/server/routes/webhooks";
+import { intelRouter } from "./src/server/routes/intel";
+import { publicRouter } from "./src/server/routes/publicRecord";
+import { backfillChain } from "./src/server/quant/chain";
+import { refreshRegistry } from "./src/server/registry";
+import { startShadowScheduler } from "./src/server/quant/shadow";
 import { flush, initStore, storeReady } from "./src/server/store";
 import { restoreTradingState } from "./src/server/tradingState";
 
@@ -60,6 +65,8 @@ app.get("/healthz", (_req, res) => {
   res.status(ok ? 200 : 503).json({ ok, uptimeSeconds: Math.round((Date.now() - startedAt) / 1000) });
 });
 app.use("/api/webhooks", webhooksRouter);
+// Optional read-only track record (scored predictions only); off unless PUBLIC_TRACK_RECORD=true.
+if (config.PUBLIC_TRACK_RECORD) app.use(publicRouter);
 
 // Everything else under /api needs the owner session and the anti-CSRF header.
 app.use("/api", requireClientHeader);
@@ -68,6 +75,7 @@ app.use("/api", requireAuth);
 app.use("/api", tradingRouter);
 app.use("/api", brokersRouter);
 app.use("/api", marketRouter);
+app.use("/api", intelRouter);
 app.use("/api", aiRouter);
 app.use("/api", (_req, _res, next) => next(new HttpError(404, "Not found.")));
 app.use("/api", errorHandler);
@@ -76,6 +84,9 @@ async function startServer() {
   // State first: the kill switch and sessions must be restored before any request is served.
   const dbFile = await initStore(config.DATA_DIR);
   const restored = restoreTradingState();
+  // One-time: put ledger rows written before the hash chain existed onto the chain.
+  const backfill = backfillChain();
+  if (backfill.rows) log("ledger.chain_backfilled", backfill);
   restoreRevokedSessions();
 
   if (!config.isProduction) {
@@ -105,10 +116,13 @@ async function startServer() {
     const keepAngelSession = () => ensureAngelSession().catch(() => undefined);
     keepAngelSession();
     setInterval(keepAngelSession, 5 * 60_000).unref();
+    // Market registry (Binance contracts, NSE masters) and the live shadow-prediction schedule.
+    refreshRegistry().catch((err) => log("registry.load_failed", { error: (err as Error).message }));
+    if (process.env.SHADOW_PREDICTIONS !== "false") startShadowScheduler();
   });
 
   server.on("error", (err: NodeJS.ErrnoException) => {
-    console.error(err.code === "EADDRINUSE" ? `[startup] Port ${config.PORT} is already in use. Is another TradeVisor server running?` : `[startup] ${err.message}`);
+    console.error(err.code === "EADDRINUSE" ? `[startup] Port ${config.PORT} is already in use. Is another Veritick server running?` : `[startup] ${err.message}`);
     process.exit(1);
   });
 

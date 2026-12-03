@@ -158,3 +158,8 @@ export async function searchInstruments(query: string, exchange?: string, limit 
   );
   return scored.slice(0, limit).map((s) => s.i);
 }
+
+/** The whole loaded list (empty until the first successful load). */
+export function allInstruments(): readonly Instrument[] {
+  return instruments;
+}

@@ -44,7 +44,7 @@ describe("single server per data folder", () => {
   it("refuses a data folder locked by another running process", async () => {
     const other = fs.mkdtempSync(path.join(os.tmpdir(), "tv-lock-"));
     fs.writeFileSync(path.join(other, "tradevisor.lock"), String(process.ppid)); // the test runner's parent is alive
-    await expect(initStore(other)).rejects.toThrow(/Another TradeVisor server/);
+    await expect(initStore(other)).rejects.toThrow(/Another Veritick server/);
   });
 
   it("takes over a stale lock left by a crashed process", async () => {

@@ -117,3 +117,69 @@ export function heikinAshi(candles: Candle[]): Candle[] {
   });
   return out;
 }
+
+/** Wilder's ADX with +DI / -DI. */
+export function adx(candles: Candle[], period = 14) {
+  const n = candles.length;
+  const adxOut: Series = new Array(n).fill(null);
+  const plusDi: Series = new Array(n).fill(null);
+  const minusDi: Series = new Array(n).fill(null);
+  if (n <= period * 2) return { adx: adxOut, plusDi, minusDi };
+  let trS = 0;
+  let pS = 0;
+  let mS = 0;
+  let dxSum = 0;
+  let prevAdx = 0;
+  for (let i = 1; i < n; i++) {
+    const c = candles[i];
+    const p = candles[i - 1];
+    const up = c.h - p.h;
+    const down = p.l - c.l;
+    const pdm = up > down && up > 0 ? up : 0;
+    const mdm = down > up && down > 0 ? down : 0;
+    const tr = Math.max(c.h - c.l, Math.abs(c.h - p.c), Math.abs(c.l - p.c));
+    if (i <= period) {
+      trS += tr;
+      pS += pdm;
+      mS += mdm;
+    } else {
+      trS = trS - trS / period + tr;
+      pS = pS - pS / period + pdm;
+      mS = mS - mS / period + mdm;
+    }
+    if (i < period) continue;
+    const pdi = trS > 0 ? (100 * pS) / trS : 0;
+    const mdi = trS > 0 ? (100 * mS) / trS : 0;
+    plusDi[i] = pdi;
+    minusDi[i] = mdi;
+    const dx = pdi + mdi > 0 ? (100 * Math.abs(pdi - mdi)) / (pdi + mdi) : 0;
+    if (i < period * 2) {
+      dxSum += dx;
+      if (i === period * 2 - 1) {
+        prevAdx = dxSum / period;
+        adxOut[i] = prevAdx;
+      }
+    } else {
+      prevAdx = (prevAdx * (period - 1) + dx) / period;
+      adxOut[i] = prevAdx;
+    }
+  }
+  return { adx: adxOut, plusDi, minusDi };
+}
+
+/** Highest high / lowest low of the previous `period` bars (excludes the current bar). */
+export function donchian(candles: Candle[], period = 20) {
+  const upper: Series = new Array(candles.length).fill(null);
+  const lower: Series = new Array(candles.length).fill(null);
+  for (let i = period; i < candles.length; i++) {
+    let hi = -Infinity;
+    let lo = Infinity;
+    for (let j = i - period; j < i; j++) {
+      hi = Math.max(hi, candles[j].h);
+      lo = Math.min(lo, candles[j].l);
+    }
+    upper[i] = hi;
+    lower[i] = lo;
+  }
+  return { upper, lower };
+}

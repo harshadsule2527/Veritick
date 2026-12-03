@@ -46,7 +46,7 @@ function format(level: AlertLevel, title: string, data: Record<string, unknown>)
     .filter(([, v]) => v !== undefined && v !== null && v !== "")
     .map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : String(v)}`);
   const body = lines.join("\n").slice(0, 1500);
-  return `${ICON[level]} TradeVisor — ${title}${body ? `\n\n${body}` : ""}`;
+  return `${ICON[level]} Veritick — ${title}${body ? `\n\n${body}` : ""}`;
 }
 
 async function drain() {

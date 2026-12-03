@@ -63,3 +63,12 @@ describe("AI model fallback", () => {
     expect(isRetryable(fail("Thinking level MINIMAL is not supported", 400))).toBe(false);
   });
 });
+
+describe("AI note grounding check", () => {
+  it("flags numbers that are not in the report, ignoring digit-grouping commas", async () => {
+    const { unsupportedNumbers } = await import("../src/server/routes/ai");
+    const report = "Stop 60073.41, target 58469.69, ATR 0.77%, P(up) 46.5%.";
+    expect(unsupportedNumbers({ risk: "Stop 60,073.41 and target 58,469.69" }, report)).toEqual([]);
+    expect(unsupportedNumbers({ risk: "Target 61,250.00" }, report)).toEqual(["61250.00"]);
+  });
+});

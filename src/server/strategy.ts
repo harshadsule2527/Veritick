@@ -1,7 +1,7 @@
 import { atr, ema, rsi, type Candle } from "./indicators";
 
 /**
- * "TradeVisor Trend v1": the single rule-based strategy behind the scanner, the backtester and the
+ * "Veritick Trend v1": the single rule-based strategy behind the scanner, the backtester and the
  * exported PineScript, so all three agree.
  *
  *  BUY  when EMA(20) crosses above EMA(50) on a closed bar and RSI(14) is between 50 and 70.
@@ -10,7 +10,7 @@ import { atr, ema, rsi, type Candle } from "./indicators";
  *  at the stop, or on an opposite signal.
  */
 export const STRATEGY = {
-  name: "TradeVisor Trend v1",
+  name: "Veritick Trend v1",
   fast: 20,
   slow: 50,
   rsiPeriod: 14,

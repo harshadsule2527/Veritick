@@ -19,6 +19,7 @@ interface CandleResponse {
   timeframe: Timeframe;
   candles: Candle[];
   formingLast: boolean;
+  provider?: string;
   indicators: Record<"ema20" | "ema50" | "bbUpper" | "bbLower" | "rsi" | "macd" | "macdSignal" | "macdHist", (number | null)[]>;
   signals: { t: number; type: "BUY" | "SELL"; entry: number; stop: number; targets: number[] }[];
   strategy: string;
@@ -74,20 +75,25 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({ ticker, time
   const [show, setShow] = useState({ signals: true, ema: true, bands: false, rsi: true, macd: false });
   const [boxRef, W] = useWidth<HTMLDivElement>();
 
-  const source = watchItem(ticker)?.source ?? data?.symbol.source ?? "binance";
+  const source = watchItem(ticker)?.source ?? data?.symbol.source ?? (/^(NSE|BSE|INDEX):/.test(ticker) ? "angel" : "binance");
   const allowed = timeframesFor(source);
   const tf: Timeframe = allowed.includes(timeframe) ? timeframe : "1h";
 
+  // Only the latest request may update the chart: switching instruments quickly must never let a
+  // slower, older response paint the previous instrument's candles.
+  const reqSeq = useRef(0);
   const load = useCallback(async () => {
+    const id = ++reqSeq.current;
     setLoading(true);
     try {
       const res = await api<CandleResponse>(`/api/market/candles?symbol=${encodeURIComponent(ticker)}&tf=${tf}&limit=120`);
+      if (id !== reqSeq.current) return;
       setData(res);
       setError(null);
     } catch (err) {
-      setError(errorMessage(err));
+      if (id === reqSeq.current) setError(errorMessage(err));
     } finally {
-      setLoading(false);
+      if (id === reqSeq.current) setLoading(false);
     }
   }, [ticker, tf]);
 
@@ -192,7 +198,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({ ticker, time
         <div className="min-w-0">
           <div className="flex items-center gap-2 text-sm">
             <h1 className="font-semibold text-ink">{data.symbol.label}</h1>
-            <span className="text-ink-3">{data.symbol.source === "angel" ? `Angel One, ${data.symbol.exchange}` : "Binance USDT-M futures"}</span>
+            <span className="text-ink-3" title={data.provider}>{data.provider ? `${data.symbol.exchange} · ${data.provider}` : data.symbol.source === "angel" ? `Angel One, ${data.symbol.exchange}` : "Binance USDT-M futures"}</span>
             {loading && <Spinner className="size-3.5 text-ink-3" />}
           </div>
           <div className="mt-1 flex flex-wrap items-baseline gap-x-3">

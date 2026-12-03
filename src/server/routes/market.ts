@@ -28,7 +28,7 @@ marketRouter.get(
       .parse(req.query);
     const sym = await resolveMarketSymbol(symbol);
     // Load extra history so indicators are warmed up for the visible range.
-    const { closed, forming } = await getCandles(sym, tf, limit + 60);
+    const { closed, forming, provider } = await getCandles(sym, tf, limit + 60);
     const all = forming ? [...closed, forming] : closed;
     const closes = all.map((c) => c.c);
     const e20 = ema(closes, 20);
@@ -48,6 +48,7 @@ marketRouter.get(
       timeframe: tf,
       candles: cut(all),
       formingLast: Boolean(forming),
+      provider,
       indicators: {
         ema20: cut(e20).map(round),
         ema50: cut(e50).map(round),

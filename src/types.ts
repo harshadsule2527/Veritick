@@ -3,7 +3,7 @@ import type { MarketSource, Timeframe } from "./data/watchlist";
 
 export type SignalType = "BUY" | "SELL";
 
-/** A rule-based scanner signal (TradeVisor Trend v1) computed from real candles. */
+/** A rule-based scanner signal (Veritick Trend v1) computed from real candles. */
 export interface Signal {
   id: string;
   ticker: string; // display label

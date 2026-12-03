@@ -1,19 +1,26 @@
 import React from "react";
 
-/** The TradeVisor mark: two candles inside an ink square. */
+export const BRAND = {
+  name: "Veritick",
+  tagline: "Evidence before conviction.",
+  description: "Private market-intelligence console: validated, explainable signals for crypto and Indian equities.",
+};
+
+/**
+ * The Veritick mark: a price path that resolves into a tick (✓) meeting a reference level.
+ * It stands for the product's promise: a signal only counts once the evidence checks out.
+ */
 export const BrandMark: React.FC<{ className?: string }> = ({ className = "size-6" }) => (
   <svg viewBox="0 0 24 24" className={className} aria-hidden>
-    <rect width="24" height="24" rx="6" fill="var(--tv-ink)" />
-    <path d="M8.5 5.5v13" stroke="var(--tv-ink-inverse)" strokeOpacity="0.55" strokeWidth="1.25" strokeLinecap="round" />
-    <rect x="6.5" y="9" width="4" height="7" rx="1" fill="var(--tv-ink-inverse)" fillOpacity="0.55" />
-    <path d="M15.5 4.5v14" stroke="var(--tv-ink-inverse)" strokeWidth="1.25" strokeLinecap="round" />
-    <rect x="13.5" y="6.5" width="4" height="9" rx="1" fill="var(--tv-ink-inverse)" />
+    <rect width="24" height="24" rx="3" fill="var(--tv-ink)" />
+    <path d="M5 7h7" stroke="var(--tv-ink-inverse)" strokeOpacity="0.4" strokeWidth="1.25" strokeLinecap="square" />
+    <path d="M4.75 13.25l4.25 4.25L19.25 6.25" fill="none" stroke="var(--tv-accent)" strokeWidth="2.25" strokeLinecap="square" strokeLinejoin="miter" />
   </svg>
 );
 
 export const Wordmark: React.FC<{ className?: string }> = ({ className = "" }) => (
   <span className={`flex items-center gap-2.5 ${className}`}>
     <BrandMark />
-    <span className="text-[15px] font-semibold tracking-[-0.015em] text-ink">TradeVisor</span>
+    <span className="font-serif text-[17px] font-medium tracking-[-0.01em] text-ink">{BRAND.name}</span>
   </span>
 );

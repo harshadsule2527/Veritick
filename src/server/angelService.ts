@@ -44,7 +44,7 @@ const PENDING_STATUSES = ["open", "trigger pending", "open pending", "validation
 /** Angel One has no sandbox: only LIVE mode talks to the broker. */
 const isLive = (mode: TradingMode) => mode === "LIVE";
 
-// Orders placed through TradeVisor in LIVE mode (the broker order book is also shown).
+// Orders placed through Veritick in LIVE mode (the broker order book is also shown).
 let liveOrderLog: AngelOrderRecord[] = [];
 
 function recordAngel(mode: TradingMode, order: AngelOrderRecord) {

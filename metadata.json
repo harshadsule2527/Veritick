@@ -1,6 +1,6 @@
 {
-  "name": "TradeVisor AI",
-  "description": "AI-powered trading signals, Binance & Angel One broker connectors, automated 1-click execution, PineScript indicators, and strategy backtesting platform.",
+  "name": "Veritick",
+  "description": "Private market-intelligence console: instrument registry across Binance perpetuals and NSE/BSE, walk-forward validated and explainable predictions with abstention, an append-only prediction ledger, a strategy research lab, and Binance and Angel One execution.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -17,7 +17,7 @@ const fmt = (v: number | null | undefined, d = 2) => (v === null || v === undefi
 
 export async function buildMarketContext(ticker: string, timeframe: Timeframe): Promise<MarketContext> {
   const sym = await resolveMarketSymbol(ticker);
-  const { closed, forming } = await getCandles(sym, timeframe, 200);
+  const { closed, forming, provider } = await getCandles(sym, timeframe, 200);
   const all = forming ? [...closed, forming] : closed;
   const last = all[all.length - 1];
   const closes = all.map((c) => c.c);
@@ -41,7 +41,7 @@ export async function buildMarketContext(ticker: string, timeframe: Timeframe): 
     .map((c) => `${new Date(c.t).toISOString().slice(0, 16)},${fmt(c.o, d)},${fmt(c.h, d)},${fmt(c.l, d)},${fmt(c.c, d)},${Math.round(c.v)}`);
 
   const text = [
-    `MARKET DATA (live, ${sym.source === "angel" ? "Angel One" : "Binance futures mainnet"}) for ${sym.label} [${sym.exchange}], timeframe ${timeframe}, prices in ${currency}.`,
+    `MARKET DATA (${provider}) for ${sym.label} [${sym.exchange}], timeframe ${timeframe}, prices in ${currency}.`,
     `As of ${new Date().toISOString()}. Last price: ${fmt(last.c, d)}${forming ? " (current candle still forming)" : ""}.`,
     `EMA20 ${fmt(e20, d)} | EMA50 ${fmt(e50, d)} | EMA200 ${fmt(e200, d)} | RSI14 ${fmt(r, 1)} | ATR14 ${fmt(a, d)}`,
     `MACD ${fmt(m.line[i], d)} signal ${fmt(m.signal[i], d)} hist ${fmt(m.hist[i], d)} | Bollinger(20,2) ${fmt(bb.lower[i], d)} – ${fmt(bb.upper[i], d)}`,

@@ -33,7 +33,7 @@ describe("Telegram alerts", () => {
     const [url] = fetchMock.mock.calls[0];
     expect(String(url)).toBe("https://api.telegram.org/bot123:test-token/sendMessage");
     const text = sentTexts(fetchMock)[0];
-    expect(text).toMatch(/🚨 TradeVisor — Stop-loss rejected AND emergency close failed/);
+    expect(text).toMatch(/🚨 Veritick — Stop-loss rejected AND emergency close failed/);
     expect(text).toMatch(/symbol: BTCUSDT/);
   });
 

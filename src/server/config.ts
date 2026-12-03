@@ -40,6 +40,10 @@ const schema = z
     WEBHOOK_TRADING_ENABLED: bool(false),
     WEBHOOK_SECRET: optionalString,
 
+    // Track record: serve a read-only public page at /track-record with scored predictions only
+    // (pending calls appear as hash commitments). Off by default; the rest of the app stays private.
+    PUBLIC_TRACK_RECORD: bool(false),
+
     // Binance (mainnet keys are only used in LIVE mode, testnet keys only in TESTNET mode)
     BINANCE_API_KEY: optionalString,
     BINANCE_API_SECRET: optionalString,

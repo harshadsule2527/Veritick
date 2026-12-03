@@ -42,7 +42,7 @@ describe("indicators", () => {
   });
 });
 
-describe("TradeVisor Trend v1", () => {
+describe("Veritick Trend v1", () => {
   it("finds a BUY on the EMA20/EMA50 cross with RSI in range, with 1.5 ATR stop and R targets", () => {
     const cs = trendReversal();
     const signals = findSignals(cs);
