@@ -50,7 +50,7 @@ sudo timedatectl set-timezone Asia/Kolkata   # optional; the app works in IST re
 
 ```bash
 sudo mkdir -p /opt/tradevisor-ai && sudo chown $USER /opt/tradevisor-ai
-git clone https://github.com/<you>/tradevisor-ai.git /opt/tradevisor-ai   # private repo: use a deploy key or `gh auth login`
+git clone https://github.com/harshadsule2527/Veritick.git /opt/tradevisor-ai
 cd /opt/tradevisor-ai
 cp .env.example .env
 chmod 600 .env

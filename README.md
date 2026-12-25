@@ -2,26 +2,48 @@
 
 *Evidence before conviction.*
 
-Private market-intelligence and trading console for one owner: every Binance USDT-M perpetual and every
-NSE/BSE equity and main index in one registry, walk-forward-validated and explainable predictions that
-abstain when the evidence is weak, an append-only prediction ledger with live shadow testing, a strategy
-research lab, and execution through Binance USDT-M Futures and Angel One (NSE/BSE/NFO).
+[![CI](https://github.com/harshadsule2527/Veritick/actions/workflows/ci.yml/badge.svg)](https://github.com/harshadsule2527/Veritick/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+Veritick is a self-hosted trading and market research console for a single owner.
+Explore Binance USDT-M perpetuals and Indian equities and indices, compare
+strategies, and track predictions against later market outcomes. Start in paper
+mode and connect Binance Futures or Angel One when needed.
+
+> **Trading risk** — Veritick provides research tools, not investment advice.
+> Live orders use real money. Backtests and model scores cannot guarantee future
+> returns. Protective orders and emergency exits can fail.
 
 (Formerly "TradeVisor AI". Internal identifiers such as the package name, the `tradevisor.sqlite` file, the
 `x-tradevisor-client` header and the credential-sealing key derivation are unchanged on purpose.)
 
 ## Quick start (local)
 
-Needs Node.js 20.19+ (Node 24 LTS recommended; Node 20 is end-of-life). The Docker image uses Node 24.
+Use Git and Node.js 24 with npm, matching the CI and Docker environments.
+For a new checkout, run the following commands.
 
 ```bash
-npm install
+git clone https://github.com/harshadsule2527/Veritick.git
+cd Veritick
+npm ci
 cp .env.example .env
-npm run hash-password            # paste the output into .env as APP_PASSWORD_HASH
-# set SESSION_SECRET in .env (32+ random characters)
-npm run dev                      # http://localhost:3000
-npm test                         # order-flow tests against mocked brokers
+npm run hash-password
+node -e "console.log(require('node:crypto').randomBytes(48).toString('hex'))"
 ```
+
+1. Choose an owner password of at least 12 characters. Replace the blank
+   `APP_PASSWORD_HASH` line in `.env` with the line printed by the password tool.
+2. Paste the random string from the last command into `SESSION_SECRET`.
+   Set `HOST=127.0.0.1` for local-only access. Keep `.env` private.
+3. Run `npm run dev`, open [localhost:3000](http://localhost:3000) and sign in
+   with the password you chose. Leave live trading disabled for paper testing.
+
+## How it works
+
+The React interface calls an Express server that handles authentication,
+market data, analysis and broker requests. The server stores orders and the
+prediction ledger in SQLite. Gemini is optional and provides explanations.
+See the [intelligence layer](#intelligence-layer) for the models and data sources.
 
 ## Deploying
 
@@ -56,13 +78,14 @@ so sign-in will not work over plain HTTP.
   If today's loss cannot be checked, the order is blocked.
 - **Stop-losses** (`REQUIRE_STOP_LOSS=true` by default): every order sent to a real broker needs one.
   - Binance: after a MARKET entry fills, a close-position STOP_MARKET (and optional TAKE_PROFIT_MARKET) is placed via
-    Binance's algo-order endpoint. If Binance rejects the stop-loss, the position is closed at market immediately.
+    Binance's algo-order endpoint. If Binance rejects the stop-loss, Veritick attempts a market close.
   - Angel One: once the entry is confirmed filled, a STOPLOSS_LIMIT exit is placed (limit `ANGEL_SL_LIMIT_BUFFER_PCT`
-    beyond the trigger). If it is rejected, the position is exited at market. No take-profit, because Angel One has no OCO.
+    beyond the trigger). If it is rejected, Veritick attempts a market exit. This flow has no take-profit order.
+  - If an emergency exit fails, the position can remain open. Check the broker directly.
 - **Exchange rules**: Binance step size, tick size and minimum order value, and Angel One lot size and tick size, are checked
   before anything is sent. The Angel One instrument list downloads once a day into `INSTRUMENT_CACHE_DIR`.
 - **Kill switch** on the Broker Hub: blocks all new orders. Closing and square-off stay allowed.
-- **Webhooks** (`/api/webhooks/binance`, `/api/webhooks/angelone`) are off by default and need `WEBHOOK_SECRET`.
+- **Webhooks** (`/api/webhooks/binance`, `/api/webhooks/angelone`) are off by default. Enabling them requires `WEBHOOK_TRADING_ENABLED=true` and a `WEBHOOK_SECRET` of at least 24 characters.
 
 ## Intelligence layer
 
@@ -93,8 +116,9 @@ prediction came from the shadow schedule or from the owner opening that instrume
 
 ## Market data, signals and AI
 
-- **Charts and quotes** use real candles: Binance futures (public, always available) and Angel One for NSE/BSE
-  (needs today's Angel One session). Indicators: EMA 20/50, Bollinger, RSI 14, MACD, Heikin-Ashi.
+- **Charts and quotes** use public Binance futures data and Angel One for NSE/BSE
+  with an active session. Some Indian data can fall back to delayed Yahoo quotes.
+  Indicators include EMA 20/50, Bollinger, RSI 14, MACD and Heikin-Ashi.
 - **Veritick Trend v1** is the single rule-based strategy behind the scanner, the backtester and the PineScript:
   EMA20/EMA50 cross with an RSI filter, 1.5× ATR stop, targets at 1R/2R/3R. Code: `src/server/strategy.ts`.
 - **Backtester** runs it on up to 1,500 real candles with fees, next-open entries, and stop-first when a candle hits both levels.
@@ -116,3 +140,13 @@ prediction came from the shadow schedule or from the owner opening that instrume
   daily-loss blocks, failed sign-ins, Angel One auto-login failures, and live orders. Configure `TELEGRAM_*` in `.env`.
 - **Health check**: `GET /healthz`. **Logs**: one JSON line per event on stdout.
 - Paper-trading positions are kept in memory and reset on restart (paper order history is kept).
+
+## Contributing and security
+
+See [Contributing](CONTRIBUTING.md) for tests and pull requests.
+Follow the [security policy](SECURITY.md) to report vulnerabilities privately.
+
+## License
+
+Veritick is distributed under the [MIT License](LICENSE). Third-party dependencies,
+market data and broker services have their own terms.
